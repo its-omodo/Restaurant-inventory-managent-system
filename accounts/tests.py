@@ -31,7 +31,7 @@ class BootstrapAdminCommandTests(TestCase):
         os.environ,
         {
             "BOOTSTRAP_ADMIN_USERNAME": "existing-user",
-            "BOOTSTRAP_ADMIN_PASSWORD": "A-new-unique-password-8492!",
+            "BOOTSTRAP_ADMIN_PASSWORD": "short",
         },
     )
     def test_does_not_change_existing_user(self):

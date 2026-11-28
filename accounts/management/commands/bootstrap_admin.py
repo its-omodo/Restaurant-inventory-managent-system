@@ -17,12 +17,12 @@ class Command(BaseCommand):
             raise CommandError(
                 "Set both BOOTSTRAP_ADMIN_USERNAME and BOOTSTRAP_ADMIN_PASSWORD."
             )
-        if len(password) < 14:
-            raise CommandError("The bootstrap password must be at least 14 characters.")
-
         if User.objects.filter(username=username).exists():
             self.stdout.write("Bootstrap username already exists; no account was changed.")
             return
+
+        if len(password) < 14:
+            raise CommandError("The bootstrap password must be at least 14 characters.")
 
         user = User(
             username=username,
