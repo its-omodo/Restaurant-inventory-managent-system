@@ -26,6 +26,7 @@ class Command(BaseCommand):
 
         user = User(
             username=username,
+            email=os.environ.get("BOOTSTRAP_ADMIN_EMAIL", "").strip(),
             role=Role.ADMIN,
             is_staff=True,
             is_superuser=True,

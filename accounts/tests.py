@@ -2,6 +2,7 @@ import os
 from io import StringIO
 from unittest.mock import patch
 
+from django.core import mail
 from django.core.management import call_command, CommandError
 from django.test import TestCase, override_settings
 
@@ -49,3 +50,85 @@ class BootstrapAdminCommandTests(TestCase):
     def test_requires_both_environment_variables(self):
         with self.assertRaises(CommandError):
             call_command("bootstrap_admin", stdout=StringIO())
+
+    @patch.dict(
+        os.environ,
+        {
+            "BOOTSTRAP_ADMIN_USERNAME": "initial-admin",
+            "BOOTSTRAP_ADMIN_PASSWORD": "A-long-unique-password-8492!",
+            "BOOTSTRAP_ADMIN_EMAIL": "admin@example.com",
+        },
+    )
+    def test_sets_bootstrap_admin_email(self):
+        call_command("bootstrap_admin", stdout=StringIO())
+
+        user = User.objects.get(username="initial-admin")
+        self.assertEqual(user.email, "admin@example.com")
+
+
+@override_settings(
+    PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"],
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+)
+class AccountRecoveryTests(TestCase):
+    def setUp(self):
+        mail.outbox.clear()
+        self.user = User.objects.create_user(
+            username="restaurant-admin",
+            email="admin@example.com",
+            password="Original-password-8492!",
+        )
+
+    def test_login_links_to_recovery_form(self):
+        response = self.client.get("/login/")
+
+        self.assertContains(response, "Forgot your username or password?")
+        self.assertEqual(self.client.get("/password-reset/").status_code, 200)
+
+    def test_reset_email_contains_username_and_single_use_reset_link(self):
+        response = self.client.post(
+            "/password-reset/",
+            {"email": "admin@example.com"},
+        )
+
+        self.assertRedirects(response, "/password-reset/done/")
+        self.assertEqual(len(mail.outbox), 1)
+        message = mail.outbox[0].body
+        self.assertIn("restaurant-admin", message)
+        self.assertIn("http://testserver/reset/", message)
+
+    def test_reset_changes_password_and_unknown_email_is_not_revealed(self):
+        self.client.post("/password-reset/", {"email": "admin@example.com"})
+        reset_url = next(
+            line for line in mail.outbox[0].body.splitlines()
+            if "http://testserver/reset/" in line
+        )
+        response = self.client.get(
+            reset_url.removeprefix("http://testserver"),
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+
+        response = self.client.post(
+            response.request["PATH_INFO"],
+            {
+                "new_password1": "A-new-unique-password-8492!",
+                "new_password2": "A-new-unique-password-8492!",
+            },
+        )
+        self.assertRedirects(response, "/reset/complete/")
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("A-new-unique-password-8492!"))
+        response = self.client.get(
+            reset_url.removeprefix("http://testserver"),
+            follow=True,
+        )
+        self.assertContains(response, "This link is invalid or has expired.")
+
+        mail.outbox.clear()
+        response = self.client.post(
+            "/password-reset/",
+            {"email": "not-registered@example.com"},
+        )
+        self.assertRedirects(response, "/password-reset/done/")
+        self.assertEqual(mail.outbox, [])

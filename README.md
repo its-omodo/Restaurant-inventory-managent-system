@@ -40,11 +40,17 @@ Open `http://YOUR_VM_IP:8000/`.
 Application login: `/login/`
 Django administration: `/admin/`
 
+## Account recovery
+
+The login page provides a username and password recovery link. Users submit the email address saved on their account; the recovery email contains their username and a single-use link to choose a new password. For recovery to work, every account must have a valid email address saved in Django administration.
+
+For Gmail or Google Workspace, the Render blueprint sets `EMAIL_HOST=smtp.gmail.com`, port `587`, and TLS. Set `EMAIL_HOST_USER` to the sending Gmail address and `EMAIL_HOST_PASSWORD` to a Google App Password (not the normal account password); App Passwords require 2-Step Verification and may be restricted by Workspace policy. The sender address defaults to `EMAIL_HOST_USER`; set `DEFAULT_FROM_EMAIL` only if you need a different sender. Set `BOOTSTRAP_ADMIN_EMAIL` to the initial administrator's recovery address. Never commit mail credentials.
+
 ## Deploy to Render
 
 1. Push this repository to GitHub.
 2. In Render, choose **New → Blueprint** and select this repository.
-3. Render will read `render.yaml`, create the web service and PostgreSQL database, and run migrations during deployment.
+3. Configure `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `BOOTSTRAP_ADMIN_EMAIL`, and the bootstrap administrator credentials in Render. Render will read `render.yaml`, create the web service and PostgreSQL database, and run migrations during deployment.
 
 The deployment uses environment variables for `SECRET_KEY` and the database connection. Do not commit the local SQLite database or secrets.
 
