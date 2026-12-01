@@ -1,3 +1,4 @@
+import json
 from uuid import uuid4
 
 from django import forms
@@ -76,10 +77,7 @@ class TransferForm(StyledFormMixin, forms.Form):
 class EmployeeForm(StyledFormMixin, forms.ModelForm):
     position = forms.ChoiceField(choices=Employee.POSITION_CHOICES)
     section_assignment = forms.ChoiceField(
-        choices=[
-            (Section.Type.CHICKEN, "Chicken"),
-            (Section.Type.PIZZA, "Pizza"),
-        ],
+        choices=[("", "Select a branch first")],
         help_text="Both sections are available only to a Shift Supervisor or Restaurant General Manager.",
     )
 
@@ -94,6 +92,13 @@ class EmployeeForm(StyledFormMixin, forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.sections = sections if sections is not None else Section.objects.none()
         self.fields["branch"].queryset = Branch.objects.order_by("name")
+
+        sections_by_branch = {}
+        for section in self.sections.select_related("branch").order_by("branch_id", "name"):
+            sections_by_branch.setdefault(str(section.branch_id), []).append(
+                (section.name, section.get_name_display())
+            )
+
         if self.instance.pk:
             assignment = (
                 "BOTH"
@@ -107,17 +112,36 @@ class EmployeeForm(StyledFormMixin, forms.ModelForm):
             if self.is_bound
             else self.initial.get("position", self.instance.position or "")
         )
-        choices = [
-            (Section.Type.CHICKEN, "Chicken"),
-            (Section.Type.PIZZA, "Pizza"),
-        ]
-        if Employee.allows_both_sections(position):
+        branch_value = (
+            self.data.get(self.add_prefix("branch"), "")
+            if self.is_bound
+            else self.initial.get("branch", self.instance.branch_id or "")
+        )
+        branch_value = str(getattr(branch_value, "pk", branch_value) or "")
+        branch_sections = sections_by_branch.get(branch_value, [])
+        choices = [("", "Select a branch first")]
+        if branch_value:
+            choices = [("", "Select a section"), *branch_sections]
+        section_names = {name for name, _ in branch_sections}
+        if (
+            Employee.allows_both_sections(position)
+            and {Section.Type.CHICKEN, Section.Type.PIZZA}.issubset(section_names)
+        ):
             choices.append(("BOTH", "Both (Chicken and Pizza)"))
         self.fields["section_assignment"].choices = choices
-        self.fields["section_assignment"].widget.attrs.update({
+        section_widget = self.fields["section_assignment"].widget
+        section_widget.attrs.update({
+            "data-sections-by-branch": json.dumps(sections_by_branch),
             "data-eligible-positions": "|".join(sorted(Employee.BOTH_SECTION_POSITIONS)),
             "data-both-option-label": "Both (Chicken and Pizza)",
+            "data-select-branch-label": "Select a branch first",
+            "data-select-section-label": "Select a section",
+            "data-no-sections-label": "No sections available for this branch",
         })
+        if not branch_value or not branch_sections:
+            section_widget.attrs["disabled"] = True
+        else:
+            section_widget.attrs.pop("disabled", None)
         self.order_fields([
             "first_name",
             "last_name",

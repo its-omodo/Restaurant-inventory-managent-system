@@ -39,13 +39,13 @@ class BranchChoiceFormTests(TestCase):
         self.allowed_sections = Section.objects.filter(pk=self.section.pk)
         self.allowed_branches = Branch.objects.filter(pk=self.branch.pk)
 
-    def employee_data(self, position, section_assignment):
+    def employee_data(self, position, section_assignment, branch=None):
         return {
             "first_name": "Test",
             "last_name": "Employee",
             "phone": "",
             "position": position,
-            "branch": self.branch.pk,
+            "branch": (branch or self.branch).pk,
             "section_assignment": section_assignment,
             "active": "on",
         }
@@ -85,6 +85,42 @@ class BranchChoiceFormTests(TestCase):
         section_ids = set(form.fields["section"].queryset.values_list("pk", flat=True))
 
         self.assertEqual(section_ids, {self.section.pk})
+
+    def test_employee_section_is_disabled_until_branch_is_selected(self):
+        form = EmployeeForm(sections=Section.objects.all())
+
+        self.assertTrue(form.fields["section_assignment"].widget.attrs["disabled"])
+        self.assertEqual(
+            list(form.fields["section_assignment"].choices),
+            [("", "Select a branch first")],
+        )
+
+    def test_employee_section_choices_are_limited_to_selected_branch(self):
+        form = EmployeeForm(
+            data=self.employee_data(
+                "Team Member",
+                Section.Type.PIZZA,
+                branch=self.other_branch,
+            ),
+            sections=Section.objects.all(),
+        )
+
+        self.assertEqual(
+            list(form.fields["section_assignment"].choices),
+            [("", "Select a section"), (Section.Type.PIZZA, "Pizza")],
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+
+        wrong_section_form = EmployeeForm(
+            data=self.employee_data(
+                "Team Member",
+                Section.Type.CHICKEN,
+                branch=self.other_branch,
+            ),
+            sections=Section.objects.all(),
+        )
+        self.assertFalse(wrong_section_form.is_valid())
+        self.assertIn("section_assignment", wrong_section_form.errors)
 
     def test_sales_budget_rejects_branch_outside_allowed_scope(self):
         form = SalesBudgetForm(
