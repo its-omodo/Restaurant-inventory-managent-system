@@ -80,11 +80,49 @@ class BranchChoiceFormTests(TestCase):
         )
 
     def test_branch_sections_remain_scoped(self):
-        form = PurchaseRequestForm(sections=self.allowed_sections)
+        form = PurchaseRequestForm(
+            data={"branch": self.branch.pk, "section": self.section.pk},
+            sections=self.allowed_sections,
+        )
 
         section_ids = set(form.fields["section"].queryset.values_list("pk", flat=True))
 
         self.assertEqual(section_ids, {self.section.pk})
+
+    def test_branch_section_fields_are_disabled_until_branch_is_selected(self):
+        for form_class in (PurchaseRequestForm, SaleTransactionForm):
+            with self.subTest(form=form_class.__name__):
+                form = form_class(sections=Section.objects.all())
+
+                self.assertTrue(form.fields["section"].widget.attrs["disabled"])
+                self.assertFalse(form.fields["section"].queryset.exists())
+
+    def test_branch_section_fields_filter_choices_and_reject_other_branches(self):
+        for form_class in (PurchaseRequestForm, SaleTransactionForm):
+            with self.subTest(form=form_class.__name__):
+                form = form_class(
+                    data={
+                        "branch": self.other_branch.pk,
+                        "section": self.other_section.pk,
+                    },
+                    sections=Section.objects.all(),
+                )
+                section_ids = set(
+                    form.fields["section"].queryset.values_list("pk", flat=True)
+                )
+
+                self.assertEqual(section_ids, {self.other_section.pk})
+                self.assertNotIn("disabled", form.fields["section"].widget.attrs)
+                self.assertIn("data-sections-by-branch", form.fields["section"].widget.attrs)
+
+                invalid_form = form_class(
+                    data={
+                        "branch": self.other_branch.pk,
+                        "section": self.section.pk,
+                    },
+                    sections=Section.objects.all(),
+                )
+                self.assertIn("section", invalid_form.errors)
 
     def test_employee_section_is_disabled_until_branch_is_selected(self):
         form = EmployeeForm(sections=Section.objects.all())

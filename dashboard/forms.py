@@ -74,6 +74,48 @@ class TransferForm(StyledFormMixin, forms.Form):
             raise ValidationError("Destination section must have the same active SKU before a transfer.")
         return cleaned
 
+
+def _configure_branch_section_fields(form, sections):
+    section_field = form.fields["section"]
+    available_sections = sections if sections is not None else Section.objects.none()
+    branch_value = (
+        form.data.get(form.add_prefix("branch"), "")
+        if form.is_bound
+        else form.initial.get("branch", "")
+    )
+    branch_value = str(getattr(branch_value, "pk", branch_value) or "")
+
+    section_field.queryset = (
+        available_sections.filter(branch_id=branch_value)
+        if branch_value
+        else available_sections.none()
+    )
+
+    sections_by_branch = {}
+    for section in available_sections.select_related("branch").order_by("branch_id", "name"):
+        sections_by_branch.setdefault(str(section.branch_id), []).append(
+            (str(section.pk), section.get_name_display())
+        )
+
+    if not branch_value:
+        section_field.empty_label = "Select a branch first"
+    elif sections_by_branch.get(branch_value):
+        section_field.empty_label = "Select a section"
+    else:
+        section_field.empty_label = "No sections available for this branch"
+
+    section_field.widget.attrs["data-sections-by-branch"] = json.dumps(sections_by_branch)
+    section_field.widget.attrs["data-branch-field"] = form.add_prefix("branch")
+    section_field.widget.attrs["data-select-branch-label"] = "Select a branch first"
+    section_field.widget.attrs["data-select-section-label"] = "Select a section"
+    section_field.widget.attrs["data-no-sections-label"] = "No sections available for this branch"
+
+    if not branch_value or not sections_by_branch.get(branch_value):
+        section_field.widget.attrs["disabled"] = True
+    else:
+        section_field.widget.attrs.pop("disabled", None)
+
+
 class EmployeeForm(StyledFormMixin, forms.ModelForm):
     position = forms.ChoiceField(choices=Employee.POSITION_CHOICES)
     section_assignment = forms.ChoiceField(
@@ -202,10 +244,13 @@ class PurchaseRequestForm(StyledFormMixin, forms.Form):
     quantity = forms.DecimalField(min_value=0.01, decimal_places=2, max_digits=12)
     notes = forms.CharField(widget=forms.Textarea(attrs={"rows": 3}), required=False)
 
+    class Media:
+        js = ("dashboard/branch_section.js",)
+
     def __init__(self, *args, sections=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["branch"].queryset = Branch.objects.order_by("name")
-        self.fields["section"].queryset = sections
+        _configure_branch_section_fields(self, sections)
         self.fields["product"].queryset = Product.objects.filter(section__in=sections, active=True)
 
     def clean(self):
@@ -228,10 +273,13 @@ class SaleTransactionForm(StyledFormMixin, forms.Form):
     amount = forms.DecimalField(min_value=0.01, max_digits=14, decimal_places=2)
     transaction_time = forms.DateTimeField(widget=forms.DateTimeInput(attrs={"type": "datetime-local"}))
 
+    class Media:
+        js = ("dashboard/branch_section.js",)
+
     def __init__(self, *args, sections=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["branch"].queryset = Branch.objects.order_by("name")
-        self.fields["section"].queryset = sections
+        _configure_branch_section_fields(self, sections)
 
     def clean(self):
         cleaned = super().clean()
