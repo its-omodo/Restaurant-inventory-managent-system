@@ -72,6 +72,7 @@ class TransferForm(StyledFormMixin, forms.Form):
         return cleaned
 
 class EmployeeForm(StyledFormMixin, forms.ModelForm):
+    position = forms.ChoiceField(choices=Employee.POSITION_CHOICES)
     section_assignment = forms.ChoiceField(
         choices=[
             (Section.Type.CHICKEN, "Chicken"),

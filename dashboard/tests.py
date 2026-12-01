@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
@@ -69,6 +70,15 @@ class BranchChoiceFormTests(TestCase):
                 branch_ids = set(form.fields["branch"].queryset.values_list("pk", flat=True))
                 self.assertEqual(branch_ids, expected_branch_ids)
 
+    def test_new_employee_position_is_a_dropdown_with_three_roles(self):
+        form = EmployeeForm(sections=self.allowed_sections)
+
+        self.assertIsInstance(form.fields["position"].widget, forms.Select)
+        self.assertEqual(
+            list(form.fields["position"].choices),
+            list(Employee.POSITION_CHOICES),
+        )
+
     def test_branch_sections_remain_scoped(self):
         form = PurchaseRequestForm(sections=self.allowed_sections)
 
@@ -123,7 +133,7 @@ class BranchChoiceFormTests(TestCase):
 
     def test_both_sections_rejected_for_other_positions(self):
         form = EmployeeForm(
-            data=self.employee_data("CASHIER-1", "Cashier", "BOTH"),
+            data=self.employee_data("TEAM-MEMBER-1", "Team Member", "BOTH"),
             sections=Section.objects.filter(branch=self.branch),
         )
 
@@ -136,7 +146,7 @@ class BranchChoiceFormTests(TestCase):
 
     def test_other_positions_can_be_assigned_to_one_section(self):
         form = EmployeeForm(
-            data=self.employee_data("CASHIER-3", "Cashier", Section.Type.PIZZA),
+            data=self.employee_data("TEAM-MEMBER-2", "Team Member", Section.Type.PIZZA),
             sections=Section.objects.filter(branch=self.branch),
         )
 
@@ -147,10 +157,10 @@ class BranchChoiceFormTests(TestCase):
 
     def test_model_rejects_both_sections_for_other_positions(self):
         employee = Employee(
-            employee_number="CASHIER-2",
+            employee_number="TEAM-MEMBER-3",
             first_name="Test",
             last_name="Employee",
-            position="Cashier",
+            position="Team Member",
             branch=self.branch,
             section=self.section,
             additional_section=self.pizza_section,
@@ -173,7 +183,7 @@ class BranchChoiceFormTests(TestCase):
             employee_number="CHICKEN-ONLY",
             first_name="Chicken",
             last_name="Only",
-            position="Cashier",
+            position="Team Member",
             branch=self.branch,
             section=self.section,
         )

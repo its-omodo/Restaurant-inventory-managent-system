@@ -2,6 +2,11 @@ from django.db import models
 from django.core.exceptions import ValidationError
 
 class Employee(models.Model):
+    POSITION_CHOICES = (
+        ("Team Member", "Team Member"),
+        ("Shift Supervisor", "Shift Supervisor"),
+        ("Restaurant General Manager", "Restaurant General Manager"),
+    )
     BOTH_SECTION_POSITIONS = {
         "shift supervisor",
         "restaurant general manager",
