@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django import forms
 from django.core.exceptions import ValidationError
 from branches.models import Branch, Section
@@ -86,7 +88,7 @@ class EmployeeForm(StyledFormMixin, forms.ModelForm):
 
     class Meta:
         model = Employee
-        fields = ["employee_number", "first_name", "last_name", "phone", "email", "position", "branch", "active"]
+        fields = ["first_name", "last_name", "phone", "position", "branch", "active"]
 
     def __init__(self, *args, sections=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -117,11 +119,9 @@ class EmployeeForm(StyledFormMixin, forms.ModelForm):
             "data-both-option-label": "Both (Chicken and Pizza)",
         })
         self.order_fields([
-            "employee_number",
             "first_name",
             "last_name",
             "phone",
-            "email",
             "position",
             "branch",
             "section_assignment",
@@ -163,6 +163,8 @@ class EmployeeForm(StyledFormMixin, forms.ModelForm):
 
     def save(self, commit=True):
         employee = super().save(commit=False)
+        if not employee.employee_number:
+            employee.employee_number = f"EMP-{uuid4().hex[:26].upper()}"
         employee.section, employee.additional_section = self._selected_sections
         if commit:
             employee.save()

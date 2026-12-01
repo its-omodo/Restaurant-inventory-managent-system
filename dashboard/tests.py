@@ -39,13 +39,11 @@ class BranchChoiceFormTests(TestCase):
         self.allowed_sections = Section.objects.filter(pk=self.section.pk)
         self.allowed_branches = Branch.objects.filter(pk=self.branch.pk)
 
-    def employee_data(self, employee_number, position, section_assignment):
+    def employee_data(self, position, section_assignment):
         return {
-            "employee_number": employee_number,
             "first_name": "Test",
             "last_name": "Employee",
             "phone": "",
-            "email": "",
             "position": position,
             "branch": self.branch.pk,
             "section_assignment": section_assignment,
@@ -74,6 +72,8 @@ class BranchChoiceFormTests(TestCase):
         form = EmployeeForm(sections=self.allowed_sections)
 
         self.assertIsInstance(form.fields["position"].widget, forms.Select)
+        self.assertNotIn("employee_number", form.fields)
+        self.assertNotIn("email", form.fields)
         self.assertEqual(
             list(form.fields["position"].choices),
             list(Employee.POSITION_CHOICES),
@@ -112,13 +112,13 @@ class BranchChoiceFormTests(TestCase):
         self.assertTrue(form.is_valid(), form.errors)
 
     def test_both_sections_allowed_for_exact_eligible_positions(self):
-        for employee_number, position in (
-            ("SUPERVISOR-1", "Shift Supervisor"),
-            ("MANAGER-1", "Restaurant General Manager"),
+        for position in (
+            "Shift Supervisor",
+            "Restaurant General Manager",
         ):
             with self.subTest(position=position):
                 form = EmployeeForm(
-                    data=self.employee_data(employee_number, position, "BOTH"),
+                    data=self.employee_data(position, "BOTH"),
                     sections=Section.objects.filter(branch=self.branch),
                 )
 
@@ -133,7 +133,7 @@ class BranchChoiceFormTests(TestCase):
 
     def test_both_sections_rejected_for_other_positions(self):
         form = EmployeeForm(
-            data=self.employee_data("TEAM-MEMBER-1", "Team Member", "BOTH"),
+            data=self.employee_data("Team Member", "BOTH"),
             sections=Section.objects.filter(branch=self.branch),
         )
 
@@ -146,12 +146,15 @@ class BranchChoiceFormTests(TestCase):
 
     def test_other_positions_can_be_assigned_to_one_section(self):
         form = EmployeeForm(
-            data=self.employee_data("TEAM-MEMBER-2", "Team Member", Section.Type.PIZZA),
+            data=self.employee_data("Team Member", Section.Type.PIZZA),
             sections=Section.objects.filter(branch=self.branch),
         )
 
         self.assertTrue(form.is_valid(), form.errors)
         employee = form.save()
+        self.assertTrue(employee.employee_number.startswith("EMP-"))
+        self.assertLessEqual(len(employee.employee_number), 30)
+        self.assertEqual(employee.email, "")
         self.assertEqual(employee.section, self.pizza_section)
         self.assertIsNone(employee.additional_section)
 
