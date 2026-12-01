@@ -1,5 +1,9 @@
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.test import TestCase
+from django.urls import reverse
 
+from accounts.models import Role
 from branches.models import Branch, Section
 from dashboard.forms import (
     EmployeeForm,
@@ -7,6 +11,7 @@ from dashboard.forms import (
     SaleTransactionForm,
     SalesBudgetForm,
 )
+from staff.models import Employee
 
 
 class BranchChoiceFormTests(TestCase):
@@ -22,12 +27,29 @@ class BranchChoiceFormTests(TestCase):
             branch=self.branch,
             name=Section.Type.CHICKEN,
         )
+        self.pizza_section = Section.objects.create(
+            branch=self.branch,
+            name=Section.Type.PIZZA,
+        )
         self.other_section = Section.objects.create(
             branch=self.other_branch,
             name=Section.Type.PIZZA,
         )
         self.allowed_sections = Section.objects.filter(pk=self.section.pk)
         self.allowed_branches = Branch.objects.filter(pk=self.branch.pk)
+
+    def employee_data(self, employee_number, position, section_assignment):
+        return {
+            "employee_number": employee_number,
+            "first_name": "Test",
+            "last_name": "Employee",
+            "phone": "",
+            "email": "",
+            "position": position,
+            "branch": self.branch.pk,
+            "section_assignment": section_assignment,
+            "active": "on",
+        }
 
     def test_branch_fields_list_every_branch(self):
         forms = (
@@ -78,3 +100,94 @@ class BranchChoiceFormTests(TestCase):
         )
 
         self.assertTrue(form.is_valid(), form.errors)
+
+    def test_both_sections_allowed_for_exact_eligible_positions(self):
+        for employee_number, position in (
+            ("SUPERVISOR-1", "Shift Supervisor"),
+            ("MANAGER-1", "Restaurant General Manager"),
+        ):
+            with self.subTest(position=position):
+                form = EmployeeForm(
+                    data=self.employee_data(employee_number, position, "BOTH"),
+                    sections=Section.objects.filter(branch=self.branch),
+                )
+
+                self.assertIn(
+                    ("BOTH", "Both (Chicken and Pizza)"),
+                    form.fields["section_assignment"].choices,
+                )
+                self.assertTrue(form.is_valid(), form.errors)
+                employee = form.save()
+                self.assertEqual(employee.section, self.section)
+                self.assertEqual(employee.additional_section, self.pizza_section)
+
+    def test_both_sections_rejected_for_other_positions(self):
+        form = EmployeeForm(
+            data=self.employee_data("CASHIER-1", "Cashier", "BOTH"),
+            sections=Section.objects.filter(branch=self.branch),
+        )
+
+        self.assertNotIn(
+            ("BOTH", "Both (Chicken and Pizza)"),
+            form.fields["section_assignment"].choices,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("section_assignment", form.errors)
+
+    def test_other_positions_can_be_assigned_to_one_section(self):
+        form = EmployeeForm(
+            data=self.employee_data("CASHIER-3", "Cashier", Section.Type.PIZZA),
+            sections=Section.objects.filter(branch=self.branch),
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        employee = form.save()
+        self.assertEqual(employee.section, self.pizza_section)
+        self.assertIsNone(employee.additional_section)
+
+    def test_model_rejects_both_sections_for_other_positions(self):
+        employee = Employee(
+            employee_number="CASHIER-2",
+            first_name="Test",
+            last_name="Employee",
+            position="Cashier",
+            branch=self.branch,
+            section=self.section,
+            additional_section=self.pizza_section,
+        )
+
+        with self.assertRaises(ValidationError):
+            employee.full_clean()
+
+    def test_staff_list_includes_employees_assigned_to_additional_section(self):
+        dual_section_employee = Employee.objects.create(
+            employee_number="SUPERVISOR-2",
+            first_name="Dual",
+            last_name="Section",
+            position="Shift Supervisor",
+            branch=self.branch,
+            section=self.section,
+            additional_section=self.pizza_section,
+        )
+        chicken_only_employee = Employee.objects.create(
+            employee_number="CHICKEN-ONLY",
+            first_name="Chicken",
+            last_name="Only",
+            position="Cashier",
+            branch=self.branch,
+            section=self.section,
+        )
+        user = get_user_model().objects.create_user(
+            username="pizza-supervisor",
+            password="test-password",
+            role=Role.PIZZA_SUPERVISOR,
+        )
+        user.sections.add(self.pizza_section)
+        self.client.force_login(user)
+
+        response = self.client.get(reverse("staff"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, dual_section_employee.employee_number)
+        self.assertContains(response, "Chicken and Pizza")
+        self.assertNotContains(response, chicken_only_employee.employee_number)

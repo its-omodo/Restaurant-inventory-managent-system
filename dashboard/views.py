@@ -2,7 +2,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 from datetime import datetime, time, timedelta
 from decimal import Decimal
@@ -104,7 +104,18 @@ def dashboard(request):
     # Staff currently present: clocked in today with no clock-out, plus today's shift/station.
     from staff.models import Attendance, Shift
     present = []
-    attendance_qs = Attendance.objects.filter(employee__section__in=sections, date=today, clock_in__isnull=False, clock_out__isnull=True).select_related("employee", "employee__branch", "employee__section")
+    attendance_qs = Attendance.objects.filter(
+        Q(employee__section__in=sections)
+        | Q(employee__additional_section__in=sections),
+        date=today,
+        clock_in__isnull=False,
+        clock_out__isnull=True,
+    ).select_related(
+        "employee",
+        "employee__branch",
+        "employee__section",
+        "employee__additional_section",
+    )
     shifts = Shift.objects.filter(employee__in=[a.employee_id for a in attendance_qs], date=today).select_related("section")
     shift_map = {s.employee_id: s for s in shifts}
     for attendance in attendance_qs:
@@ -113,7 +124,10 @@ def dashboard(request):
 
     context = {
         "branches": branches, "sections": sections, "products_count": products.count(),
-        "employees_count": Employee.objects.filter(section__in=sections, active=True).count(),
+        "employees_count": Employee.objects.filter(
+            Q(section__in=sections) | Q(additional_section__in=sections),
+            active=True,
+        ).distinct().count(),
         "transactions_count": StockTransaction.objects.filter(section__in=sections).count(),
         "suppliers_count": Supplier.objects.filter(active=True).count(),
         "purchase_requests_count": PurchaseRequest.objects.filter(section__in=sections).count(),
@@ -220,7 +234,10 @@ def transfer(request):
 @login_required
 def staff(request):
     sections = scoped_sections(request.user)
-    employees = Employee.objects.filter(section__in=sections, active=True).select_related("branch", "section")
+    employees = Employee.objects.filter(
+        Q(section__in=sections) | Q(additional_section__in=sections),
+        active=True,
+    ).select_related("branch", "section", "additional_section").distinct()
     return render(request, "dashboard/staff.html", {"page_title":"Staff", "employees":employees, "sections":sections, "can_manage_staff":can_manage_staff(request.user)})
 
 @login_required
@@ -282,7 +299,10 @@ def reports(request):
     sections = scoped_sections(request.user)
     return render(request, "dashboard/reports.html", {"page_title":"Reports", "sections":sections,
         "products_count":Product.objects.filter(section__in=sections, active=True).count(),
-        "employees_count":Employee.objects.filter(section__in=sections, active=True).count(),
+        "employees_count":Employee.objects.filter(
+            Q(section__in=sections) | Q(additional_section__in=sections),
+            active=True,
+        ).distinct().count(),
         "transactions_count":StockTransaction.objects.filter(section__in=sections).count(),
         "audit_count":AuditLog.objects.filter(entity__in=["StockTransaction","StockTransfer","Employee","PurchaseRequest"]).count()})
 
@@ -298,6 +318,9 @@ def audit_logs(request):
 def section_detail(request, section_id):
     section = get_object_or_404(scoped_sections(request.user), pk=section_id)
     products = Product.objects.filter(section=section, active=True).select_related("category")
-    employees = Employee.objects.filter(section=section, active=True)
+    employees = Employee.objects.filter(
+        Q(section=section) | Q(additional_section=section),
+        active=True,
+    ).select_related("section", "additional_section")
     transactions = StockTransaction.objects.filter(section=section).select_related("product", "created_by").order_by("-created_at")[:20]
     return render(request, "dashboard/section.html", {"page_title":section.get_name_display(), "section":section, "products":products, "employees":employees, "transactions":transactions, "balances": {p.pk:stock_balance(p) for p in products}})

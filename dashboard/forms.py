@@ -72,22 +72,101 @@ class TransferForm(StyledFormMixin, forms.Form):
         return cleaned
 
 class EmployeeForm(StyledFormMixin, forms.ModelForm):
+    section_assignment = forms.ChoiceField(
+        choices=[
+            (Section.Type.CHICKEN, "Chicken"),
+            (Section.Type.PIZZA, "Pizza"),
+        ],
+        help_text="Both sections are available only to a Shift Supervisor or Restaurant General Manager.",
+    )
+
+    class Media:
+        js = ("dashboard/employee_form.js",)
+
     class Meta:
         model = Employee
-        fields = ["employee_number", "first_name", "last_name", "phone", "email", "position", "branch", "section", "active"]
+        fields = ["employee_number", "first_name", "last_name", "phone", "email", "position", "branch", "active"]
 
     def __init__(self, *args, sections=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.sections = sections
+        self.sections = sections if sections is not None else Section.objects.none()
         self.fields["branch"].queryset = Branch.objects.order_by("name")
-        self.fields["section"].queryset = sections
+        if self.instance.pk:
+            assignment = (
+                "BOTH"
+                if self.instance.additional_section_id
+                else self.instance.section.name
+            )
+            self.initial.setdefault("section_assignment", assignment)
+
+        position = (
+            self.data.get(self.add_prefix("position"), "")
+            if self.is_bound
+            else self.initial.get("position", self.instance.position or "")
+        )
+        choices = [
+            (Section.Type.CHICKEN, "Chicken"),
+            (Section.Type.PIZZA, "Pizza"),
+        ]
+        if Employee.allows_both_sections(position):
+            choices.append(("BOTH", "Both (Chicken and Pizza)"))
+        self.fields["section_assignment"].choices = choices
+        self.fields["section_assignment"].widget.attrs.update({
+            "data-eligible-positions": "|".join(sorted(Employee.BOTH_SECTION_POSITIONS)),
+            "data-both-option-label": "Both (Chicken and Pizza)",
+        })
+        self.order_fields([
+            "employee_number",
+            "first_name",
+            "last_name",
+            "phone",
+            "email",
+            "position",
+            "branch",
+            "section_assignment",
+            "active",
+        ])
+        self._selected_sections = None
 
     def clean(self):
         cleaned = super().clean()
-        branch, section = cleaned.get("branch"), cleaned.get("section")
-        if branch and section and section.branch_id != branch.pk:
-            raise ValidationError("Section must belong to the selected branch.")
+        branch = cleaned.get("branch")
+        assignment = cleaned.get("section_assignment")
+        if not branch or not assignment:
+            return cleaned
+
+        sections = {
+            section.name: section
+            for section in self.sections.filter(branch=branch)
+        }
+        if assignment == "BOTH":
+            chicken = sections.get(Section.Type.CHICKEN)
+            pizza = sections.get(Section.Type.PIZZA)
+            if not chicken or not pizza:
+                self.add_error(
+                    "section_assignment",
+                    "Both Chicken and Pizza sections must be available in the selected branch.",
+                )
+            else:
+                self._selected_sections = (chicken, pizza)
+        else:
+            section = sections.get(assignment)
+            if not section:
+                self.add_error(
+                    "section_assignment",
+                    "The selected section is not available in the selected branch.",
+                )
+            else:
+                self._selected_sections = (section, None)
         return cleaned
+
+    def save(self, commit=True):
+        employee = super().save(commit=False)
+        employee.section, employee.additional_section = self._selected_sections
+        if commit:
+            employee.save()
+            self.save_m2m()
+        return employee
 
 class PurchaseRequestForm(StyledFormMixin, forms.Form):
     branch = forms.ModelChoiceField(queryset=Branch.objects.none())
