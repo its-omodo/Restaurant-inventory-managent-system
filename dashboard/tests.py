@@ -12,6 +12,10 @@ from dashboard.forms import (
     SaleTransactionForm,
     SalesBudgetForm,
 )
+from inventory.admin import StockTransactionAdminForm
+from purchasing.admin import PurchaseRequestAdminForm
+from sales.admin import SaleTransactionAdminForm
+from staff.admin import EmployeeAdminForm
 from staff.models import Employee
 
 
@@ -123,6 +127,56 @@ class BranchChoiceFormTests(TestCase):
                     sections=Section.objects.all(),
                 )
                 self.assertIn("section", invalid_form.errors)
+
+    def test_admin_branch_section_fields_are_filtered_and_disabled_initially(self):
+        admin_forms = (
+            EmployeeAdminForm,
+            StockTransactionAdminForm,
+            PurchaseRequestAdminForm,
+            SaleTransactionAdminForm,
+        )
+        for form_class in admin_forms:
+            with self.subTest(form=form_class.__name__):
+                form = form_class()
+
+                self.assertTrue(form.fields["section"].widget.attrs["disabled"])
+                self.assertFalse(form.fields["section"].queryset.exists())
+
+                form = form_class(
+                    data={
+                        "branch": self.other_branch.pk,
+                        "section": self.other_section.pk,
+                    }
+                )
+                section_ids = set(
+                    form.fields["section"].queryset.values_list("pk", flat=True)
+                )
+                self.assertEqual(section_ids, {self.other_section.pk})
+                self.assertNotIn("disabled", form.fields["section"].widget.attrs)
+
+                invalid_form = form_class(
+                    data={
+                        "branch": self.other_branch.pk,
+                        "section": self.section.pk,
+                    }
+                )
+                self.assertIn("section", invalid_form.errors)
+
+        employee_form = EmployeeAdminForm(
+            data={
+                "branch": self.other_branch.pk,
+                "section": self.other_section.pk,
+                "additional_section": self.other_section.pk,
+            }
+        )
+        self.assertEqual(
+            set(
+                employee_form.fields["additional_section"].queryset.values_list(
+                    "pk", flat=True
+                )
+            ),
+            {self.other_section.pk},
+        )
 
     def test_employee_section_is_disabled_until_branch_is_selected(self):
         form = EmployeeForm(sections=Section.objects.all())

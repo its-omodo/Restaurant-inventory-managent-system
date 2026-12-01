@@ -75,13 +75,16 @@ class TransferForm(StyledFormMixin, forms.Form):
         return cleaned
 
 
-def _configure_branch_section_fields(form, sections):
-    section_field = form.fields["section"]
+def _configure_branch_section_fields(form, sections, section_field_name="section"):
+    section_field = form.fields[section_field_name]
     available_sections = sections if sections is not None else Section.objects.none()
     branch_value = (
         form.data.get(form.add_prefix("branch"), "")
         if form.is_bound
-        else form.initial.get("branch", "")
+        else form.initial.get(
+            "branch",
+            getattr(getattr(form, "instance", None), "branch_id", ""),
+        )
     )
     branch_value = str(getattr(branch_value, "pk", branch_value) or "")
 

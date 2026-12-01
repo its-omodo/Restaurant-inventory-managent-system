@@ -44,11 +44,23 @@ class StockTransaction(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     def clean(self):
-        if self.section.branch_id != self.branch_id:
+        if (
+            self.section_id
+            and self.branch_id
+            and self.section.branch_id != self.branch_id
+        ):
             raise ValidationError("Section must belong to the selected branch.")
-        if self.product.section_id != self.section_id:
+        if (
+            self.product_id
+            and self.section_id
+            and self.product.section_id != self.section_id
+        ):
             raise ValidationError("Product must belong to the selected section.")
-        if self.transaction_type != self.Type.ADJUSTMENT and self.quantity <= 0:
+        if (
+            self.quantity is not None
+            and self.transaction_type != self.Type.ADJUSTMENT
+            and self.quantity <= 0
+        ):
             raise ValidationError("Quantity must be greater than zero.")
-        if self.transaction_type == self.Type.ADJUSTMENT and self.quantity == 0:
+        if self.quantity == 0 and self.transaction_type == self.Type.ADJUSTMENT:
             raise ValidationError("Adjustment cannot be zero.")
