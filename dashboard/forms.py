@@ -79,7 +79,7 @@ class EmployeeForm(StyledFormMixin, forms.ModelForm):
     def __init__(self, *args, sections=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.sections = sections
-        self.fields["branch"].queryset = Branch.objects.filter(sections__in=sections).distinct()
+        self.fields["branch"].queryset = Branch.objects.order_by("name")
         self.fields["section"].queryset = sections
 
     def clean(self):
@@ -98,7 +98,7 @@ class PurchaseRequestForm(StyledFormMixin, forms.Form):
 
     def __init__(self, *args, sections=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["branch"].queryset = Branch.objects.filter(sections__in=sections).distinct()
+        self.fields["branch"].queryset = Branch.objects.order_by("name")
         self.fields["section"].queryset = sections
         self.fields["product"].queryset = Product.objects.filter(section__in=sections, active=True)
 
@@ -124,7 +124,7 @@ class SaleTransactionForm(StyledFormMixin, forms.Form):
 
     def __init__(self, *args, sections=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["branch"].queryset = Branch.objects.filter(sections__in=sections).distinct()
+        self.fields["branch"].queryset = Branch.objects.order_by("name")
         self.fields["section"].queryset = sections
 
     def clean(self):
@@ -141,7 +141,14 @@ class SalesBudgetForm(StyledFormMixin, forms.Form):
 
     def __init__(self, *args, branches=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["branch"].queryset = branches
+        self.allowed_branches = branches if branches is not None else Branch.objects.none()
+        self.fields["branch"].queryset = Branch.objects.order_by("name")
+
+    def clean_branch(self):
+        branch = self.cleaned_data["branch"]
+        if not self.allowed_branches.filter(pk=branch.pk).exists():
+            raise ValidationError("You do not have permission to set a sales budget for this branch.")
+        return branch
 
     def clean_month(self):
         value = self.cleaned_data["month"]

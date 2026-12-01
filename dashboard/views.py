@@ -143,11 +143,15 @@ def record_sale(request):
 
 @login_required
 def set_sales_budget(request):
-    branches = Branch.objects.filter(sections__in=scoped_sections(request.user)).distinct()
     if not (request.user.has_global_access() or request.user.role == Role.RGM):
         messages.error(request, "You do not have permission to set sales budgets.")
         return redirect("dashboard")
-    form = SalesBudgetForm(request.POST or None, branches=branches)
+    allowed_branches = (
+        Branch.objects.all()
+        if request.user.has_global_access()
+        else request.user.branches.all()
+    )
+    form = SalesBudgetForm(request.POST or None, branches=allowed_branches)
     if request.method == "POST" and form.is_valid():
         budget, _ = SalesBudget.objects.update_or_create(
             branch=form.cleaned_data["branch"], month=form.cleaned_data["month"],
