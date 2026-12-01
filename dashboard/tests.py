@@ -138,8 +138,11 @@ class BranchChoiceFormTests(TestCase):
         for form_class in admin_forms:
             with self.subTest(form=form_class.__name__):
                 form = form_class()
+                section_widget = form.fields["section"].widget
+                while hasattr(section_widget, "widget"):
+                    section_widget = section_widget.widget
 
-                self.assertTrue(form.fields["section"].widget.attrs["disabled"])
+                self.assertTrue(section_widget.attrs["disabled"])
                 self.assertFalse(form.fields["section"].queryset.exists())
 
                 form = form_class(
@@ -148,11 +151,15 @@ class BranchChoiceFormTests(TestCase):
                         "section": self.other_section.pk,
                     }
                 )
+                section_widget = form.fields["section"].widget
+                while hasattr(section_widget, "widget"):
+                    section_widget = section_widget.widget
                 section_ids = set(
                     form.fields["section"].queryset.values_list("pk", flat=True)
                 )
                 self.assertEqual(section_ids, {self.other_section.pk})
-                self.assertNotIn("disabled", form.fields["section"].widget.attrs)
+                self.assertNotIn("disabled", section_widget.attrs)
+                self.assertIn("data-sections-by-branch", section_widget.attrs)
 
                 invalid_form = form_class(
                     data={

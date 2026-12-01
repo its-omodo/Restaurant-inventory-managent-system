@@ -107,16 +107,20 @@ def _configure_branch_section_fields(form, sections, section_field_name="section
     else:
         section_field.empty_label = "No sections available for this branch"
 
-    section_field.widget.attrs["data-sections-by-branch"] = json.dumps(sections_by_branch)
-    section_field.widget.attrs["data-branch-field"] = form.add_prefix("branch")
-    section_field.widget.attrs["data-select-branch-label"] = "Select a branch first"
-    section_field.widget.attrs["data-select-section-label"] = "Select a section"
-    section_field.widget.attrs["data-no-sections-label"] = "No sections available for this branch"
+    section_widget = section_field.widget
+    while hasattr(section_widget, "widget"):
+        section_widget = section_widget.widget
+
+    section_widget.attrs["data-sections-by-branch"] = json.dumps(sections_by_branch)
+    section_widget.attrs["data-branch-field"] = form.add_prefix("branch")
+    section_widget.attrs["data-select-branch-label"] = "Select a branch first"
+    section_widget.attrs["data-select-section-label"] = "Select a section"
+    section_widget.attrs["data-no-sections-label"] = "No sections available for this branch"
 
     if not branch_value or not sections_by_branch.get(branch_value):
-        section_field.widget.attrs["disabled"] = True
+        section_widget.attrs["disabled"] = True
     else:
-        section_field.widget.attrs.pop("disabled", None)
+        section_widget.attrs.pop("disabled", None)
 
 
 class EmployeeForm(StyledFormMixin, forms.ModelForm):
