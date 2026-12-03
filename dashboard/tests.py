@@ -776,7 +776,7 @@ class BranchChoiceFormTests(TestCase):
                     "action": "clock_in",
                     "employee": employee.pk,
                     "shift_type": Attendance.ShiftType.AM,
-                    "operational_section": Attendance.WorkSection.MARKETING,
+                    "operational_section": Attendance.WorkSection.MANAGEMENT,
                     "station": Attendance.Station.DIGITAL_CASHIER,
                 },
             )
@@ -789,7 +789,7 @@ class BranchChoiceFormTests(TestCase):
         self.assertEqual(attendance.shift_type, Attendance.ShiftType.AM)
         self.assertEqual(
             attendance.operational_section,
-            Attendance.WorkSection.MARKETING,
+            Attendance.WorkSection.MANAGEMENT,
         )
         self.assertEqual(attendance.station, Attendance.Station.DIGITAL_CASHIER)
 
@@ -803,7 +803,7 @@ class BranchChoiceFormTests(TestCase):
                     "action": "clock_in",
                     "employee": employee.pk,
                     "shift_type": Attendance.ShiftType.AM,
-                    "operational_section": Attendance.WorkSection.MARKETING,
+                    "operational_section": Attendance.WorkSection.MANAGEMENT,
                     "station": Attendance.Station.DIGITAL_CASHIER,
                 },
             )

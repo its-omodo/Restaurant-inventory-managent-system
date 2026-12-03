@@ -80,6 +80,7 @@ class Attendance(models.Model):
         PIZZA = "PIZZA", "Pizza"
         MARKETING = "MARKETING", "Marketing"
         CHICKEN = "CHICKEN", "Chicken"
+        MANAGEMENT = "MANAGEMENT", "Management"
 
     class Station(models.TextChoices):
         CASHIER = "Cashier", "Cashier"
