@@ -13,6 +13,7 @@ class Section(models.Model):
     class Type(models.TextChoices):
         CHICKEN = "CHICKEN", "Chicken"
         PIZZA = "PIZZA", "Pizza"
+        MARKETING = "MARKETING", "Marketing"
 
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="sections")
     name = models.CharField(max_length=30, choices=Type.choices)

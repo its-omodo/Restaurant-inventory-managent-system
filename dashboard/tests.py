@@ -291,6 +291,26 @@ class BranchChoiceFormTests(TestCase):
         self.assertFalse(wrong_section_form.is_valid())
         self.assertIn("section_assignment", wrong_section_form.errors)
 
+    def test_employee_can_be_assigned_to_marketing_section(self):
+        marketing_section = Section.objects.create(
+            branch=self.branch,
+            name=Section.Type.MARKETING,
+        )
+        form = EmployeeForm(
+            data=self.employee_data("Marketing", Section.Type.MARKETING),
+            sections=Section.objects.filter(
+                branch=self.branch,
+            ),
+        )
+
+        self.assertIn(
+            (Section.Type.MARKETING, "Marketing"),
+            form.fields["section_assignment"].choices,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        employee = form.save()
+        self.assertEqual(employee.section, marketing_section)
+
     def test_sales_budget_rejects_branch_outside_allowed_scope(self):
         form = SalesBudgetForm(
             data={
