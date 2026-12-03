@@ -1,0 +1,95 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>Staff Clock In/Out</h1>
+    <div class="muted">Record employee attendance for an accessible branch.</div>
+  </div>
+</div>
+
+<section class="section-card">
+  <div class="section-head">
+    <div>
+      <h2>Clock In</h2>
+      <p class="muted">The time is recorded by the server when you submit.</p>
+    </div>
+  </div>
+  <form method="post" class="form-card">
+    {% csrf_token %}
+    {% for field in form %}
+      <div class="field">
+        {{ field.label_tag }}
+        {{ field }}
+        {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
+        {% for error in field.errors %}<div class="field-error">{{ error }}</div>{% endfor %}
+      </div>
+    {% endfor %}
+    {% for error in form.non_field_errors %}<div class="field-error">{{ error }}</div>{% endfor %}
+    <button class="btn" type="submit" name="action" value="clock_in">
+      Clock In · <time data-live-clock>{{ current_time|date:"H:i:s" }}</time>
+    </button>
+  </form>
+</section>
+
+<section class="section-card" style="margin-top:20px">
+  <div class="section-head">
+    <div>
+      <h2>Currently Clocked In</h2>
+      <p class="muted">Clock employees out here when their shift ends.</p>
+    </div>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr><th>Employee</th><th>Branch</th><th>Shift</th><th>Section</th><th>Station</th><th>Clock In</th><th>Clock Out</th></tr>
+      </thead>
+      <tbody>
+        {% for attendance in active_attendance %}
+          <tr>
+            <td>{{ attendance.employee.first_name }} {{ attendance.employee.last_name }}</td>
+            <td>{{ attendance.branch.name|default:attendance.employee.branch.name }}</td>
+            <td>{{ attendance.get_shift_type_display|default:"—" }}</td>
+            <td>{{ attendance.get_operational_section_display|default:"—" }}</td>
+            <td>{{ attendance.station|default:"—" }}</td>
+            <td>{{ attendance.clock_in|date:"H:i:s" }}</td>
+            <td>
+              <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="attendance_id" value="{{ attendance.pk }}">
+                <button class="btn red small" type="submit" name="action" value="clock_out">
+                  Clock Out · <time data-live-clock>{{ current_time|date:"H:i:s" }}</time>
+                </button>
+              </form>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7" class="empty">No employees are currently clocked in.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+  (function () {
+    var clocks = document.querySelectorAll("[data-live-clock]");
+    var serverTime = {{ current_time_epoch_ms }};
+    var pageLoadTime = performance.now();
+    var timeZone = "{{ clock_timezone|escapejs }}";
+    function updateClock() {
+      var value = new Date(serverTime + performance.now() - pageLoadTime).toLocaleTimeString("en-KE", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+        timeZone: timeZone
+      });
+      clocks.forEach(function (clock) {
+        clock.textContent = value;
+      });
+    }
+    updateClock();
+    window.setInterval(updateClock, 1000);
+  })();
+</script>
+{% endblock %}

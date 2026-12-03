@@ -17,7 +17,7 @@ from purchasing.models import Supplier, PurchaseRequest, PurchaseRequestItem
 from audit.models import AuditLog
 from audit.services import log_action
 from sales.models import SaleTransaction, SalesBudget
-from .forms import StockMovementForm, AdjustmentForm, TransferForm, EmployeeForm, PurchaseRequestForm, ApprovalForm, SaleTransactionForm, SalesBudgetForm, StaffHoursReportForm
+from .forms import StockMovementForm, AdjustmentForm, TransferForm, EmployeeForm, StaffClockInForm, PurchaseRequestForm, ApprovalForm, SaleTransactionForm, SalesBudgetForm, StaffHoursReportForm
 
 
 def business_day_date(local_now):
@@ -72,37 +72,110 @@ def current_shift_roster(sections, now):
         shift_status = "Upcoming" if now < start else "On shift" if now < end else "Ended"
         shift_rows.append((shift, start, end, shift_status))
 
-    if not shift_rows:
-        return []
-
     employee_ids = {shift.employee_id for shift, _, _, _ in shift_rows}
     shift_dates = {shift.date for shift, _, _, _ in shift_rows}
     attendance_by_employee_date = {}
     attendance_records = Attendance.objects.filter(
-        employee_id__in=employee_ids,
-        date__in=shift_dates,
+        Q(employee_id__in=employee_ids, date__in=shift_dates)
+        | Q(
+            employee__in=Employee.objects.filter(
+                Q(section__in=sections) | Q(additional_section__in=sections),
+                active=True,
+            ),
+            date__in=(today, yesterday),
+        ),
         clock_in__isnull=False,
-    ).order_by("clock_in")
+    ).select_related("employee", "employee__branch", "employee__section", "branch").order_by("clock_in")
     for attendance in attendance_records:
-        attendance_by_employee_date[(attendance.employee_id, attendance.date)] = attendance
+        key = (attendance.employee_id, attendance.date)
+        attendance_by_employee_date[key] = attendance
 
     roster = []
+    used_attendance_ids = set()
     for shift, start, end, shift_status in shift_rows:
         attendance = attendance_by_employee_date.get((shift.employee_id, shift.date))
+        if attendance:
+            used_attendance_ids.add(attendance.pk)
         if attendance is None:
             clock_in_status = "Not clocked in"
         elif attendance.clock_out is None:
             clock_in_status = "Clocked in"
         else:
             clock_in_status = "Clocked out"
+        clock_out = attendance.clock_out if attendance else None
+        worked_until = clock_out or now
+        hours_worked = (
+            duration_in_hours(attendance.clock_in, worked_until).quantize(
+                Decimal("0.01")
+            )
+            if attendance and attendance.clock_in
+            else None
+        )
         roster.append({
             "shift": shift,
+            "employee": shift.employee,
+            "branch": attendance.branch if attendance and attendance.branch else shift.section.branch,
+            "attendance_date": shift.date,
             "start": start,
             "end": end,
+            "shift_label": (
+                attendance.get_shift_type_display()
+                if attendance and attendance.shift_type
+                else f"{shift.start_time:%H:%M}–{shift.end_time:%H:%M}"
+            ),
+            "section_label": (
+                attendance.get_operational_section_display()
+                if attendance and attendance.operational_section
+                else shift.section.get_name_display()
+            ),
+            "station": attendance.station if attendance and attendance.station else shift.station,
             "shift_status": shift_status,
             "clock_in_status": clock_in_status,
             "clock_in": attendance.clock_in if attendance else None,
+            "clock_out": clock_out,
+            "hours_worked": hours_worked,
         })
+
+    current_business_day = business_day_date(now)
+    for attendance in attendance_records:
+        if attendance.pk in used_attendance_ids:
+            continue
+        if attendance.date != current_business_day and attendance.clock_out is not None:
+            continue
+        clock_in = attendance.clock_in
+        clock_out = attendance.clock_out
+        hours_worked = duration_in_hours(
+            clock_in,
+            clock_out or now,
+        ).quantize(Decimal("0.01"))
+        roster.append({
+            "shift": None,
+            "employee": attendance.employee,
+            "branch": attendance.branch or attendance.employee.branch,
+            "attendance_date": attendance.date,
+            "start": clock_in,
+            "end": clock_out,
+            "shift_label": attendance.get_shift_type_display() or "Not assigned",
+            "section_label": (
+                attendance.get_operational_section_display()
+                or attendance.employee.section.get_name_display()
+            ),
+            "station": attendance.station,
+            "shift_status": "Clocked out" if clock_out else "On shift",
+            "clock_in_status": "Clocked out" if clock_out else "Clocked in",
+            "clock_in": clock_in,
+            "clock_out": clock_out,
+            "hours_worked": hours_worked,
+        })
+
+    roster.sort(
+        key=lambda row: (
+            row["clock_in"] is None,
+            row["clock_in"] or row["start"],
+            row["employee"].last_name.casefold(),
+            row["employee"].first_name.casefold(),
+        )
+    )
     return roster
 
 
@@ -345,6 +418,134 @@ def staff(request):
     ).select_related("branch", "section", "additional_section").distinct()
     return render(request, "dashboard/staff.html", {"page_title":"Staff", "employees":employees, "sections":sections, "can_manage_staff":can_manage_staff(request.user)})
 
+
+@login_required
+def staff_clock(request):
+    sections = scoped_sections(request.user)
+    employees = Employee.objects.filter(
+        Q(section__in=sections) | Q(additional_section__in=sections),
+        active=True,
+    )
+    branches = Branch.objects.filter(
+        sections__in=sections,
+        active=True,
+    ).distinct().order_by("name")
+    auto_branch = branches.first() if branches.count() == 1 else None
+    form = StaffClockInForm(
+        request.POST if request.method == "POST" and request.POST.get("action") == "clock_in" else None,
+        branches=branches,
+        employees=employees,
+        auto_branch=auto_branch,
+    )
+
+    if request.method == "POST":
+        action = request.POST.get("action")
+        if action == "clock_in":
+            if form.is_valid():
+                employee = form.cleaned_data["employee"]
+                branch = form.cleaned_data["branch"]
+                with transaction.atomic():
+                    employee = Employee.objects.select_for_update().get(
+                        pk=employee.pk,
+                        active=True,
+                    )
+                    already_clocked_in = Attendance.objects.filter(
+                        employee=employee,
+                        clock_in__isnull=False,
+                        clock_out__isnull=True,
+                    ).exists()
+                    if already_clocked_in:
+                        form.add_error(
+                            "employee",
+                            "This employee is already clocked in.",
+                        )
+                    else:
+                        clock_in = timezone.now()
+                        attendance = Attendance.objects.create(
+                            employee=employee,
+                            date=business_day_date(timezone.localtime(clock_in)),
+                            clock_in=clock_in,
+                            branch=branch,
+                            shift_type=form.cleaned_data["shift_type"],
+                            operational_section=form.cleaned_data[
+                                "operational_section"
+                            ],
+                            station=form.cleaned_data["station"],
+                        )
+                        log_action(
+                            request,
+                            "CREATE",
+                            "Attendance",
+                            attendance.pk,
+                            f"Clocked in {employee} at {branch.name}",
+                        )
+                        messages.success(
+                            request,
+                            f"{employee.first_name} {employee.last_name} clocked in.",
+                        )
+                        return redirect("staff_clock")
+        elif action == "clock_out":
+            attendance = get_object_or_404(
+                Attendance.objects.filter(
+                    employee__in=employees,
+                    clock_in__isnull=False,
+                    clock_out__isnull=True,
+                ).select_related("employee"),
+                pk=request.POST.get("attendance_id"),
+            )
+            with transaction.atomic():
+                attendance = Attendance.objects.select_for_update().get(
+                    pk=attendance.pk,
+                )
+                if attendance.clock_out is not None:
+                    messages.error(request, "This attendance record is already clocked out.")
+                    return redirect("staff_clock")
+                clock_out = timezone.now()
+                if clock_out < attendance.clock_in:
+                    messages.error(
+                        request,
+                        "Clock-out time cannot be earlier than clock-in time.",
+                    )
+                    return redirect("staff_clock")
+                attendance.clock_out = clock_out
+                attendance.save(update_fields=["clock_out"])
+                log_action(
+                    request,
+                    "UPDATE",
+                    "Attendance",
+                    attendance.pk,
+                    f"Clocked out {attendance.employee}",
+                )
+            messages.success(
+                request,
+                f"{attendance.employee.first_name} {attendance.employee.last_name} clocked out.",
+            )
+            return redirect("staff_clock")
+        else:
+            messages.error(request, "Choose a valid clock-in or clock-out action.")
+            return redirect("staff_clock")
+
+    active_attendance = Attendance.objects.filter(
+        employee__in=employees,
+        clock_in__isnull=False,
+        clock_out__isnull=True,
+    ).select_related("employee", "employee__branch", "branch").order_by(
+        "clock_in",
+        "employee__last_name",
+        "employee__first_name",
+    )
+    current_time = timezone.localtime()
+    return render(request, "dashboard/staff_clock.html", {
+        "page_title": "Staff Clock In/Out",
+        "form": form,
+        "active_attendance": active_attendance,
+        "current_time": current_time,
+        "current_time_epoch_ms": int(current_time.timestamp() * 1000),
+        "clock_timezone": timezone.get_current_timezone_name(),
+        "auto_branch": auto_branch,
+    })
+
+
 @login_required
 def create_employee(request):
     sections = scoped_sections(request.user)
@@ -462,7 +663,7 @@ def staff_hours_report(request):
         )
 
     active_clock_ins = {
-        (row["shift"].employee_id, row["shift"].date)
+        (row["employee"].pk, row["attendance_date"])
         for row in current_shift_roster(sections, now)
         if row["shift_status"] == "On shift"
         and row["clock_in_status"] == "Clocked in"

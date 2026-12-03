@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -16,6 +16,7 @@ from dashboard.forms import (
     PurchaseRequestForm,
     SaleTransactionForm,
     SalesBudgetForm,
+    StaffClockInForm,
 )
 from dashboard.views import business_day_date, business_day_window, scoped_sections
 from inventory.admin import StockTransactionAdminForm
@@ -80,7 +81,7 @@ class BranchChoiceFormTests(TestCase):
                 branch_ids = set(form.fields["branch"].queryset.values_list("pk", flat=True))
                 self.assertEqual(branch_ids, expected_branch_ids)
 
-    def test_new_employee_position_is_a_dropdown_with_three_roles(self):
+    def test_new_employee_position_is_a_dropdown_with_marketing(self):
         form = EmployeeForm(sections=self.allowed_sections)
 
         self.assertIsInstance(form.fields["position"].widget, forms.Select)
@@ -92,6 +93,49 @@ class BranchChoiceFormTests(TestCase):
         self.assertEqual(
             list(form.fields["position"].choices),
             list(Employee.POSITION_CHOICES),
+        )
+        self.assertIn(("Marketing", "Marketing"), form.fields["position"].choices)
+
+    def test_staff_clock_form_automatically_uses_single_accessible_branch(self):
+        employee = Employee.objects.create(
+            employee_number="CLOCK-FORM",
+            first_name="Clock",
+            last_name="Employee",
+            position="Marketing",
+            branch=self.branch,
+            section=self.section,
+        )
+        Employee.objects.create(
+            employee_number="CLOCK-FORM-OTHER-SECTION",
+            first_name="Other",
+            last_name="Section",
+            position="Team Member",
+            branch=self.branch,
+            section=self.pizza_section,
+        )
+        form = StaffClockInForm(
+            branches=Branch.objects.filter(pk=self.branch.pk),
+            employees=Employee.objects.filter(section__in=self.allowed_sections),
+            auto_branch=self.branch,
+        )
+
+        self.assertTrue(form.fields["branch"].disabled)
+        self.assertEqual(form["branch"].value(), self.branch.pk)
+        self.assertEqual(
+            list(form.fields["employee"].queryset),
+            [employee],
+        )
+        self.assertEqual(
+            list(form.fields["shift_type"].choices),
+            [("", "Select a shift"), *Attendance.ShiftType.choices],
+        )
+        self.assertEqual(
+            list(form.fields["operational_section"].choices),
+            [("", "Select a section"), *Attendance.WorkSection.choices],
+        )
+        self.assertEqual(
+            list(form.fields["station"].choices),
+            [("", "Select a station"), *Attendance.Station.choices],
         )
 
     def test_branch_sections_remain_scoped(self):
@@ -476,6 +520,125 @@ class BranchChoiceFormTests(TestCase):
             "wednesday-open",
         )
         self.assertEqual(response.context["graph_points"][0]["actual"], Decimal("30"))
+
+    def test_staff_can_clock_in_and_out_and_dashboard_shows_worked_hours(self):
+        employee = Employee.objects.create(
+            employee_number="CLOCK-1",
+            first_name="Clock",
+            last_name="Worker",
+            position="Marketing",
+            branch=self.branch,
+            section=self.section,
+        )
+        user = get_user_model().objects.create_user(
+            username="clock-staff-user",
+            password="test-password",
+            role=Role.SS,
+        )
+        user.branches.add(self.branch)
+        self.client.force_login(user)
+
+        clock_in = timezone.make_aware(datetime(2026, 12, 2, 9))
+        with patch("dashboard.views.timezone.now", return_value=clock_in):
+            response = self.client.post(
+                reverse("staff_clock"),
+                {
+                    "action": "clock_in",
+                    "employee": employee.pk,
+                    "shift_type": Attendance.ShiftType.AM,
+                    "operational_section": Attendance.WorkSection.MARKETING,
+                    "station": Attendance.Station.DIGITAL_CASHIER,
+                },
+            )
+
+        self.assertRedirects(response, reverse("staff_clock"))
+        attendance = Attendance.objects.get(employee=employee)
+        self.assertEqual(attendance.branch, self.branch)
+        self.assertEqual(attendance.date, date(2026, 12, 2))
+        self.assertEqual(attendance.clock_in, clock_in)
+        self.assertEqual(attendance.shift_type, Attendance.ShiftType.AM)
+        self.assertEqual(
+            attendance.operational_section,
+            Attendance.WorkSection.MARKETING,
+        )
+        self.assertEqual(attendance.station, Attendance.Station.DIGITAL_CASHIER)
+
+        with patch(
+            "dashboard.views.timezone.now",
+            return_value=clock_in + timedelta(hours=1),
+        ):
+            duplicate_response = self.client.post(
+                reverse("staff_clock"),
+                {
+                    "action": "clock_in",
+                    "employee": employee.pk,
+                    "shift_type": Attendance.ShiftType.AM,
+                    "operational_section": Attendance.WorkSection.MARKETING,
+                    "station": Attendance.Station.DIGITAL_CASHIER,
+                },
+            )
+
+        self.assertEqual(duplicate_response.status_code, 200)
+        self.assertContains(duplicate_response, "already clocked in")
+        self.assertEqual(Attendance.objects.filter(employee=employee).count(), 1)
+
+        clock_out = clock_in + timedelta(hours=8)
+        with patch("dashboard.views.timezone.now", return_value=clock_out):
+            response = self.client.post(
+                reverse("staff_clock"),
+                {
+                    "action": "clock_out",
+                    "attendance_id": attendance.pk,
+                },
+            )
+
+        self.assertRedirects(response, reverse("staff_clock"))
+        attendance.refresh_from_db()
+        self.assertEqual(attendance.clock_out, clock_out)
+
+        with patch("dashboard.views.timezone.localtime", return_value=clock_out):
+            response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        roster_row = response.context["current_shift_staff"][0]
+        self.assertEqual(roster_row["employee"], employee)
+        self.assertEqual(roster_row["clock_in"], clock_in)
+        self.assertEqual(roster_row["clock_out"], clock_out)
+        self.assertEqual(roster_row["hours_worked"], Decimal("8.00"))
+        self.assertContains(response, "Clock Out")
+        self.assertContains(response, "8.00")
+
+    def test_staff_clock_in_cannot_select_an_employee_from_another_branch(self):
+        employee = Employee.objects.create(
+            employee_number="OTHER-CLOCK",
+            first_name="Other",
+            last_name="Branch",
+            position="Team Member",
+            branch=self.other_branch,
+            section=self.other_section,
+        )
+        user = get_user_model().objects.create_user(
+            username="branch-clock-user",
+            password="test-password",
+            role=Role.RGM,
+        )
+        user.branches.add(self.branch)
+        self.client.force_login(user)
+
+        response = self.client.post(
+            reverse("staff_clock"),
+            {
+                "action": "clock_in",
+                "employee": employee.pk,
+                "shift_type": Attendance.ShiftType.PM,
+                "operational_section": Attendance.WorkSection.PIZZA,
+                "station": Attendance.Station.CASHIER,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Attendance.objects.filter(employee=employee).exists())
+        self.assertContains(response, "Select a valid choice")
 
     def test_dashboard_shows_shift_roster_and_clock_in_status(self):
         clocked_in_employee = Employee.objects.create(

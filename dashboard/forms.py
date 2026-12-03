@@ -5,7 +5,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from branches.models import Branch, Section
 from inventory.models import Product
-from staff.models import Employee
+from staff.models import Attendance, Employee
 from purchasing.models import PurchaseRequest, PurchaseRequestItem
 from inventory.services import stock_balance
 
@@ -251,6 +251,74 @@ class EmployeeForm(StyledFormMixin, forms.ModelForm):
             employee.save()
             self.save_m2m()
         return employee
+
+
+class StaffClockInForm(StyledFormMixin, forms.Form):
+    branch = forms.ModelChoiceField(
+        queryset=Branch.objects.none(),
+        label="Branch",
+    )
+    employee = forms.ModelChoiceField(
+        queryset=Employee.objects.none(),
+        label="Employee name",
+        empty_label="Select an employee",
+    )
+    shift_type = forms.ChoiceField(
+        choices=[("", "Select a shift"), *Attendance.ShiftType.choices],
+        label="Shift",
+    )
+    operational_section = forms.ChoiceField(
+        choices=[("", "Select a section"), *Attendance.WorkSection.choices],
+        label="Section",
+    )
+    station = forms.ChoiceField(
+        choices=[("", "Select a station"), *Attendance.Station.choices],
+        label="Station",
+    )
+
+    def __init__(
+        self,
+        *args,
+        branches=None,
+        employees=None,
+        auto_branch=None,
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self.branches = branches if branches is not None else Branch.objects.none()
+        self.fields["branch"].queryset = self.branches
+        if auto_branch is not None:
+            self.initial["branch"] = auto_branch.pk
+            self.fields["branch"].disabled = True
+
+        self.fields["employee"].queryset = (
+            employees
+            if employees is not None
+            else Employee.objects.none()
+        ).filter(active=True).select_related(
+            "branch"
+        ).order_by(
+            "last_name",
+            "first_name",
+        )
+        self.fields["employee"].label_from_instance = (
+            lambda employee: (
+                f"{employee.first_name} {employee.last_name} "
+                f"({employee.branch.name})"
+            )
+        )
+
+    def clean(self):
+        cleaned = super().clean()
+        branch = cleaned.get("branch")
+        employee = cleaned.get("employee")
+        if branch and employee and employee.branch_id != branch.pk:
+            self.add_error(
+                "employee",
+                "Select an employee assigned to the selected branch.",
+            )
+        return cleaned
+
 
 class PurchaseRequestForm(StyledFormMixin, forms.Form):
     branch = forms.ModelChoiceField(queryset=Branch.objects.none())

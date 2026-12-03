@@ -6,6 +6,7 @@ class Employee(models.Model):
         ("Team Member", "Team Member"),
         ("Shift Supervisor", "Shift Supervisor"),
         ("Restaurant General Manager", "Restaurant General Manager"),
+        ("Marketing", "Marketing"),
     )
     BOTH_SECTION_POSITIONS = {
         "shift supervisor",
@@ -22,7 +23,7 @@ class Employee(models.Model):
     )
     phone = models.CharField(max_length=30, blank=True)
     email = models.EmailField(blank=True)
-    position = models.CharField(max_length=100)
+    position = models.CharField(max_length=100, choices=POSITION_CHOICES)
     branch = models.ForeignKey("branches.Branch", on_delete=models.PROTECT, related_name="employees")
     section = models.ForeignKey("branches.Section", on_delete=models.PROTECT, related_name="employees")
     additional_section = models.ForeignKey(
@@ -70,10 +71,45 @@ class Employee(models.Model):
         return f"{self.employee_number} - {self.first_name} {self.last_name}"
 
 class Attendance(models.Model):
+    class ShiftType(models.TextChoices):
+        AM = "AM", "AM"
+        SWING = "SWING", "Swing"
+        PM = "PM", "PM"
+
+    class WorkSection(models.TextChoices):
+        PIZZA = "PIZZA", "Pizza"
+        MARKETING = "MARKETING", "Marketing"
+        CHICKEN = "CHICKEN", "Chicken"
+
+    class Station(models.TextChoices):
+        CASHIER = "Cashier", "Cashier"
+        DIGITAL_CASHIER = "Digital Cashier", "Digital Cashier"
+        BARISTA = "barista", "barista"
+        SHAWARMA = "Shawarma", "Shawarma"
+        ROUNDER = "Rounder", "Rounder"
+        COOKING = "Cooking", "Cooking"
+        SHIFT_SUPERVISION = "Shift supervision", "Shift supervision"
+        RGM = "RGM", "RGM"
+        ABOVE_STORE_OPERATIONS = "Above Store operations", "Above Store operations"
+
     employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="attendance")
     date = models.DateField()
     clock_in = models.DateTimeField(null=True, blank=True)
     clock_out = models.DateTimeField(null=True, blank=True)
+    branch = models.ForeignKey(
+        "branches.Branch",
+        on_delete=models.PROTECT,
+        related_name="attendance_records",
+        null=True,
+        blank=True,
+    )
+    shift_type = models.CharField(max_length=10, choices=ShiftType.choices, blank=True)
+    operational_section = models.CharField(
+        max_length=20,
+        choices=WorkSection.choices,
+        blank=True,
+    )
+    station = models.CharField(max_length=40, choices=Station.choices, blank=True)
 
 class Shift(models.Model):
     employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="shifts")

@@ -11,6 +11,7 @@ urlpatterns = [
     path("inventory/adjust/", adjust, name="adjust_stock"),
     path("inventory/transfer/", transfer, name="transfer_stock"),
     path("staff/", staff, name="staff"),
+    path("staff/clock/", staff_clock, name="staff_clock"),
     path("staff/create/", create_employee, name="create_employee"),
     path("purchasing/", purchasing, name="purchasing"),
     path("purchasing/create/", create_purchase_request, name="create_purchase_request"),

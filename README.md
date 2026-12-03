@@ -17,10 +17,11 @@ Django-based multi-branch restaurant management system with Chicken and Pizza se
 - Stock Transfer
 - Record Sale
 - Set Sales Budget
-- Create Employee with National ID Number
+- Create Employee with National ID Number, including the Marketing position
+- Clock staff in and out by branch, shift, section, and station without admin approval
 - Create Purchase Request
 - Approve / Reject Purchase Request
-- Today's shift roster with employee clock-in status
+- Today's shift roster with clock-in/out times and hours worked
 - Monthly Employee Hours report comparing scheduled hours with worked hours
 - Audit Log
 

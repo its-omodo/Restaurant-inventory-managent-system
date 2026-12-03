@@ -46,6 +46,7 @@ tbody tr:hover td{background:rgba(255,255,255,.5)}
 <div class="group">Operations</div>
 <a href="{% url 'inventory' %}" class="{% if page_title == 'Inventory' %}active{% endif %}">Inventory</a>
 <a href="{% url 'staff' %}" class="{% if page_title == 'Staff' %}active{% endif %}">Staff</a>
+<a href="{% url 'staff_clock' %}" class="{% if page_title == 'Staff Clock In/Out' %}active{% endif %}">Staff Clock In/Out</a>
 <a href="{% url 'purchasing' %}" class="{% if page_title == 'Purchasing' %}active{% endif %}">Purchasing</a>
 <div class="group">Management</div>
 <a href="{% url 'reports' %}" class="{% if page_title == 'Reports' %}active{% endif %}">Reports</a>
