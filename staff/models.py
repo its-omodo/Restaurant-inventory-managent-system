@@ -15,6 +15,11 @@ class Employee(models.Model):
     employee_number = models.CharField(max_length=30, unique=True)
     first_name = models.CharField(max_length=80)
     last_name = models.CharField(max_length=80)
+    id_number = models.CharField(
+        max_length=30,
+        blank=True,
+        verbose_name="National ID Number",
+    )
     phone = models.CharField(max_length=30, blank=True)
     email = models.EmailField(blank=True)
     position = models.CharField(max_length=100)

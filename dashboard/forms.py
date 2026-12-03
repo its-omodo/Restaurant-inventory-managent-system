@@ -125,6 +125,11 @@ def _configure_branch_section_fields(form, sections, section_field_name="section
 
 class EmployeeForm(StyledFormMixin, forms.ModelForm):
     position = forms.ChoiceField(choices=Employee.POSITION_CHOICES)
+    id_number = forms.CharField(
+        max_length=30,
+        label="National ID Number",
+        required=True,
+    )
     section_assignment = forms.ChoiceField(
         choices=[("", "Select a branch first")],
         help_text="Both sections are available only to a Shift Supervisor or Restaurant General Manager.",
@@ -135,10 +140,12 @@ class EmployeeForm(StyledFormMixin, forms.ModelForm):
 
     class Meta:
         model = Employee
-        fields = ["first_name", "last_name", "phone", "position", "branch", "active"]
+        fields = ["first_name", "last_name", "id_number", "phone", "position", "branch", "active"]
 
     def __init__(self, *args, sections=None, **kwargs):
         super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            self.fields["id_number"].required = False
         self.sections = sections if sections is not None else Section.objects.none()
         self.fields["branch"].queryset = Branch.objects.order_by("name")
 
@@ -194,6 +201,7 @@ class EmployeeForm(StyledFormMixin, forms.ModelForm):
         self.order_fields([
             "first_name",
             "last_name",
+            "id_number",
             "phone",
             "position",
             "branch",

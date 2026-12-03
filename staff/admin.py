@@ -9,6 +9,11 @@ class EmployeeAdminForm(BranchSectionAdminForm):
         model = Employee
         fields = "__all__"
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "id_number" in self.fields:
+            self.fields["id_number"].required = not bool(self.instance.pk)
+
 
 @admin.register(Employee)
 class EmployeeAdmin(admin.ModelAdmin):

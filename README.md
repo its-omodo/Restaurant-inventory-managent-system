@@ -17,7 +17,7 @@ Django-based multi-branch restaurant management system with Chicken and Pizza se
 - Stock Transfer
 - Record Sale
 - Set Sales Budget
-- Create Employee
+- Create Employee with National ID Number
 - Create Purchase Request
 - Approve / Reject Purchase Request
 - Today's shift roster with employee clock-in status

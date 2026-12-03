@@ -54,6 +54,7 @@ class BranchChoiceFormTests(TestCase):
         return {
             "first_name": "Test",
             "last_name": "Employee",
+            "id_number": "123456789",
             "phone": "",
             "position": position,
             "branch": (branch or self.branch).pk,
@@ -85,6 +86,9 @@ class BranchChoiceFormTests(TestCase):
         self.assertIsInstance(form.fields["position"].widget, forms.Select)
         self.assertNotIn("employee_number", form.fields)
         self.assertNotIn("email", form.fields)
+        self.assertIn("id_number", form.fields)
+        self.assertTrue(form.fields["id_number"].required)
+        self.assertEqual(form.fields["id_number"].label, "National ID Number")
         self.assertEqual(
             list(form.fields["position"].choices),
             list(Employee.POSITION_CHOICES),
@@ -296,9 +300,53 @@ class BranchChoiceFormTests(TestCase):
         employee = form.save()
         self.assertTrue(employee.employee_number.startswith("EMP-"))
         self.assertLessEqual(len(employee.employee_number), 30)
+        self.assertEqual(employee.id_number, "123456789")
         self.assertEqual(employee.email, "")
         self.assertEqual(employee.section, self.pizza_section)
         self.assertIsNone(employee.additional_section)
+
+    def test_new_employee_requires_national_id_number(self):
+        data = self.employee_data("Team Member", Section.Type.CHICKEN)
+        data.pop("id_number")
+        form = EmployeeForm(
+            data=data,
+            sections=Section.objects.filter(branch=self.branch),
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("id_number", form.errors)
+
+    def test_legacy_employee_can_be_edited_without_national_id_number(self):
+        employee = Employee.objects.create(
+            employee_number="LEGACY-EMP",
+            first_name="Legacy",
+            last_name="Employee",
+            position="Team Member",
+            branch=self.branch,
+            section=self.section,
+        )
+
+        form = EmployeeForm(
+            instance=employee,
+            sections=Section.objects.filter(branch=self.branch),
+        )
+
+        self.assertFalse(form.fields["id_number"].required)
+
+    def test_admin_requires_id_for_new_staff_but_not_legacy_records(self):
+        admin_form = EmployeeAdminForm()
+        self.assertTrue(admin_form.fields["id_number"].required)
+
+        employee = Employee.objects.create(
+            employee_number="ADMIN-LEGACY",
+            first_name="Admin",
+            last_name="Legacy",
+            position="Team Member",
+            branch=self.branch,
+            section=self.section,
+        )
+        admin_form = EmployeeAdminForm(instance=employee)
+        self.assertFalse(admin_form.fields["id_number"].required)
 
     def test_model_rejects_both_sections_for_other_positions(self):
         employee = Employee(
