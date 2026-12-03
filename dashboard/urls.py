@@ -16,6 +16,7 @@ urlpatterns = [
     path("purchasing/create/", create_purchase_request, name="create_purchase_request"),
     path("purchasing/<int:request_id>/review/", approve_purchase, name="approve_purchase"),
     path("reports/", reports, name="reports"),
+    path("reports/staff-hours/", staff_hours_report, name="staff_hours_report"),
     path("audit/", audit_logs, name="audit_logs"),
     path("section/<int:section_id>/", section_detail, name="section_detail"),
 ]

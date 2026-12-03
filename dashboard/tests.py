@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import date, datetime, time
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -23,7 +23,7 @@ from purchasing.admin import PurchaseRequestAdminForm
 from sales.models import SaleTransaction
 from sales.admin import SaleTransactionAdminForm
 from staff.admin import EmployeeAdminForm
-from staff.models import Employee
+from staff.models import Attendance, Employee, Shift
 
 
 class BranchChoiceFormTests(TestCase):
@@ -428,6 +428,229 @@ class BranchChoiceFormTests(TestCase):
             "wednesday-open",
         )
         self.assertEqual(response.context["graph_points"][0]["actual"], Decimal("30"))
+
+    def test_dashboard_shows_shift_roster_and_clock_in_status(self):
+        clocked_in_employee = Employee.objects.create(
+            employee_number="ON-SHIFT",
+            first_name="Clocked",
+            last_name="In",
+            position="Team Member",
+            branch=self.branch,
+            section=self.section,
+        )
+        not_clocked_in_employee = Employee.objects.create(
+            employee_number="NOT-CLOCKED",
+            first_name="Not",
+            last_name="Clocked",
+            position="Team Member",
+            branch=self.branch,
+            section=self.section,
+        )
+        shift_date = date(2026, 12, 2)
+        for employee in (clocked_in_employee, not_clocked_in_employee):
+            Shift.objects.create(
+                employee=employee,
+                date=shift_date,
+                start_time=time(8),
+                end_time=time(16),
+                section=self.section,
+                station="Front",
+            )
+        Attendance.objects.create(
+            employee=clocked_in_employee,
+            date=shift_date,
+            clock_in=timezone.make_aware(datetime(2026, 12, 2, 9)),
+        )
+
+        user = get_user_model().objects.create_user(
+            username="roster-rgm",
+            password="test-password",
+            role=Role.RGM,
+        )
+        user.branches.add(self.branch)
+        self.client.force_login(user)
+        now = timezone.make_aware(datetime(2026, 12, 2, 10))
+        with patch("dashboard.views.timezone.localtime", return_value=now):
+            response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        rows = {
+            row["shift"].employee_id: row
+            for row in response.context["current_shift_staff"]
+        }
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(
+            rows[clocked_in_employee.pk]["clock_in_status"],
+            "Clocked in",
+        )
+        self.assertEqual(
+            rows[not_clocked_in_employee.pk]["clock_in_status"],
+            "Not clocked in",
+        )
+        self.assertEqual(rows[clocked_in_employee.pk]["shift_status"], "On shift")
+
+    def test_dashboard_includes_active_overnight_shift_from_previous_date(self):
+        employee = Employee.objects.create(
+            employee_number="OVERNIGHT",
+            first_name="Night",
+            last_name="Worker",
+            position="Team Member",
+            branch=self.branch,
+            section=self.section,
+        )
+        Shift.objects.create(
+            employee=employee,
+            date=date(2026, 12, 1),
+            start_time=time(20),
+            end_time=time(4),
+            section=self.section,
+        )
+        Attendance.objects.create(
+            employee=employee,
+            date=date(2026, 12, 1),
+            clock_in=timezone.make_aware(datetime(2026, 12, 1, 20)),
+        )
+        user = get_user_model().objects.create_user(
+            username="overnight-rgm",
+            password="test-password",
+            role=Role.RGM,
+        )
+        user.branches.add(self.branch)
+        self.client.force_login(user)
+        now = timezone.make_aware(datetime(2026, 12, 2, 2))
+        with patch("dashboard.views.timezone.localtime", return_value=now):
+            response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.context["current_shift_staff"]), 1)
+        row = response.context["current_shift_staff"][0]
+        self.assertEqual(row["shift_status"], "On shift")
+        self.assertEqual(row["clock_in_status"], "Clocked in")
+
+    def test_employee_hours_report_compares_attendance_with_scheduled_shifts(self):
+        employee = Employee.objects.create(
+            employee_number="HOURS-1",
+            first_name="Worked",
+            last_name="Employee",
+            position="Team Member",
+            branch=self.branch,
+            section=self.section,
+        )
+        underworked_employee = Employee.objects.create(
+            employee_number="HOURS-2",
+            first_name="Scheduled",
+            last_name="Employee",
+            position="Team Member",
+            branch=self.branch,
+            section=self.section,
+        )
+        outside_employee = Employee.objects.create(
+            employee_number="HOURS-3",
+            first_name="Outside",
+            last_name="Branch",
+            position="Team Member",
+            branch=self.other_branch,
+            section=self.other_section,
+        )
+        Shift.objects.create(
+            employee=employee,
+            date=date(2026, 12, 1),
+            start_time=time(8),
+            end_time=time(16),
+            section=self.section,
+        )
+        Shift.objects.create(
+            employee=employee,
+            date=date(2026, 12, 2),
+            start_time=time(20),
+            end_time=time(2),
+            section=self.section,
+        )
+        Shift.objects.create(
+            employee=employee,
+            date=date(2026, 12, 4),
+            start_time=time(8),
+            end_time=time(16),
+            section=self.other_section,
+        )
+        Shift.objects.create(
+            employee=underworked_employee,
+            date=date(2026, 12, 1),
+            start_time=time(8),
+            end_time=time(16),
+            section=self.section,
+        )
+        Shift.objects.create(
+            employee=outside_employee,
+            date=date(2026, 12, 1),
+            start_time=time(8),
+            end_time=time(16),
+            section=self.other_section,
+        )
+        Attendance.objects.create(
+            employee=employee,
+            date=date(2026, 12, 1),
+            clock_in=timezone.make_aware(datetime(2026, 12, 1, 8, 15)),
+            clock_out=timezone.make_aware(datetime(2026, 12, 1, 16, 15)),
+        )
+        Attendance.objects.create(
+            employee=employee,
+            date=date(2026, 12, 2),
+            clock_in=timezone.make_aware(datetime(2026, 12, 2, 20)),
+            clock_out=timezone.make_aware(datetime(2026, 12, 3, 3)),
+        )
+        Attendance.objects.create(
+            employee=employee,
+            date=date(2026, 12, 3),
+            clock_in=timezone.make_aware(datetime(2026, 12, 3, 9)),
+        )
+        Attendance.objects.create(
+            employee=underworked_employee,
+            date=date(2026, 12, 1),
+            clock_in=timezone.make_aware(datetime(2026, 12, 1, 8)),
+        )
+        Attendance.objects.create(
+            employee=outside_employee,
+            date=date(2026, 12, 1),
+            clock_in=timezone.make_aware(datetime(2026, 12, 1, 8)),
+            clock_out=timezone.make_aware(datetime(2026, 12, 1, 16)),
+        )
+
+        user = get_user_model().objects.create_user(
+            username="hours-rgm",
+            password="test-password",
+            role=Role.RGM,
+        )
+        user.branches.add(self.branch)
+        self.client.force_login(user)
+        now = timezone.make_aware(datetime(2026, 12, 3, 10))
+        with patch("dashboard.views.timezone.localtime", return_value=now):
+            response = self.client.get(
+                reverse("staff_hours_report"),
+                {"month": "2026-12"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        rows = {
+            row["employee"].pk: row
+            for row in response.context["report_rows"]
+        }
+        self.assertEqual(
+            rows[employee.pk]["scheduled_hours"],
+            Decimal("14.00"),
+        )
+        self.assertEqual(rows[employee.pk]["scheduled_days"], 2)
+        self.assertEqual(rows[employee.pk]["worked_hours"], Decimal("16.00"))
+        self.assertEqual(rows[employee.pk]["worked_days"], 3)
+        self.assertEqual(rows[employee.pk]["variance"], Decimal("2.00"))
+        self.assertEqual(rows[underworked_employee.pk]["worked_days"], 1)
+        self.assertEqual(rows[underworked_employee.pk]["variance"], Decimal("-8.00"))
+        self.assertEqual(
+            rows[underworked_employee.pk]["incomplete_clock_ins"],
+            1,
+        )
+        self.assertEqual(response.context["incomplete_clock_ins"], 1)
+        self.assertNotIn(outside_employee.pk, rows)
 
     def test_audit_and_system_administration_navigation_is_admin_only(self):
         branch_user = get_user_model().objects.create_user(

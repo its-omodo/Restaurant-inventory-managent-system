@@ -20,6 +20,8 @@ Django-based multi-branch restaurant management system with Chicken and Pizza se
 - Create Employee
 - Create Purchase Request
 - Approve / Reject Purchase Request
+- Today's shift roster with employee clock-in status
+- Monthly Employee Hours report comparing scheduled hours with worked hours
 - Audit Log
 
 ## User access

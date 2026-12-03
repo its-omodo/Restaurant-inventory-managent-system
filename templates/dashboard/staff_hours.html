@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>Employee Hours</h1>
+    <div class="muted">Scheduled and worked time for {{ month_label }}.</div>
+  </div>
+</div>
+
+<form method="get" class="toolbar">
+  <div class="actions">
+    <div class="field">
+      <label for="{{ form.month.id_for_label }}">{{ form.month.label }}</label>
+      {{ form.month }}
+      {% for error in form.month.errors %}<div class="field-error">{{ error }}</div>{% endfor %}
+    </div>
+    <button class="btn" type="submit">Show Report</button>
+  </div>
+</form>
+
+<p class="muted">Expected hours are the total duration of scheduled shifts. Worked days count attendance dates with a clock-in. Today's open shifts count through the current time; older open clock-ins are excluded until corrected.</p>
+{% if incomplete_clock_ins %}
+<div class="alert error">{{ incomplete_clock_ins }} open or invalid clock-in record{{ incomplete_clock_ins|pluralize }} need attention; their hours are not included.</div>
+{% endif %}
+
+<div class="table-scroll">
+  <table>
+    <thead>
+      <tr>
+        <th>Employee</th>
+        <th>Branch</th>
+        <th>Scheduled Days</th>
+        <th>Expected Hours</th>
+        <th>Days Worked</th>
+        <th>Hours Worked</th>
+        <th>More / Less</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in report_rows %}
+      <tr>
+        <td>{{ row.employee.employee_number }}<br><b>{{ row.employee.first_name }} {{ row.employee.last_name }}</b></td>
+        <td>{{ row.employee.branch.name }}</td>
+        <td>{{ row.scheduled_days }}</td>
+        <td>{{ row.scheduled_hours|floatformat:2 }}</td>
+        <td>{{ row.worked_days }}</td>
+        <td>{{ row.worked_hours|floatformat:2 }}</td>
+        <td>{% if row.variance > 0 %}+{% endif %}{{ row.variance|floatformat:2 }}{% if row.variance > 0 %} more{% elif row.variance < 0 %} less{% else %} on target{% endif %}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="7" class="empty">No employees are assigned to your accessible sections.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

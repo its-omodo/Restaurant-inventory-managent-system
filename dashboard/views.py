@@ -12,12 +12,12 @@ from accounts.models import Role
 from branches.models import Branch, Section
 from inventory.models import Product, StockTransaction
 from inventory.services import adjust_stock, issue_stock, receive_stock, stock_balance, transfer_stock
-from staff.models import Employee
+from staff.models import Attendance, Employee, Shift
 from purchasing.models import Supplier, PurchaseRequest, PurchaseRequestItem
 from audit.models import AuditLog
 from audit.services import log_action
 from sales.models import SaleTransaction, SalesBudget
-from .forms import StockMovementForm, AdjustmentForm, TransferForm, EmployeeForm, PurchaseRequestForm, ApprovalForm, SaleTransactionForm, SalesBudgetForm
+from .forms import StockMovementForm, AdjustmentForm, TransferForm, EmployeeForm, PurchaseRequestForm, ApprovalForm, SaleTransactionForm, SalesBudgetForm, StaffHoursReportForm
 
 
 def business_day_date(local_now):
@@ -30,6 +30,80 @@ def business_day_window(day):
     start = timezone.make_aware(datetime.combine(day, time(8)))
     end = timezone.make_aware(datetime.combine(day + timedelta(days=1), time(4)))
     return start, end
+
+
+def shift_window(shift):
+    start = timezone.make_aware(datetime.combine(shift.date, shift.start_time))
+    end_date = shift.date
+    if shift.end_time <= shift.start_time:
+        end_date += timedelta(days=1)
+    end = timezone.make_aware(datetime.combine(end_date, shift.end_time))
+    return start, end
+
+
+def duration_in_hours(start, end):
+    duration = end - start
+    seconds = Decimal(
+        duration.days * 86400 + duration.seconds
+    ) + Decimal(duration.microseconds) / Decimal(1_000_000)
+    return seconds / Decimal(3600)
+
+
+def current_shift_roster(sections, now):
+    today = now.date()
+    yesterday = today - timedelta(days=1)
+    shifts = Shift.objects.filter(
+        section__in=sections,
+        employee__active=True,
+        date__in=(yesterday, today),
+    ).select_related(
+        "employee",
+        "section",
+        "section__branch",
+    ).order_by("date", "start_time", "employee__last_name", "employee__first_name")
+
+    shift_rows = []
+    for shift in shifts:
+        start, end = shift_window(shift)
+        if shift.date == yesterday and (
+            shift.end_time > shift.start_time or now >= end
+        ):
+            continue
+        shift_status = "Upcoming" if now < start else "On shift" if now < end else "Ended"
+        shift_rows.append((shift, start, end, shift_status))
+
+    if not shift_rows:
+        return []
+
+    employee_ids = {shift.employee_id for shift, _, _, _ in shift_rows}
+    shift_dates = {shift.date for shift, _, _, _ in shift_rows}
+    attendance_by_employee_date = {}
+    attendance_records = Attendance.objects.filter(
+        employee_id__in=employee_ids,
+        date__in=shift_dates,
+        clock_in__isnull=False,
+    ).order_by("clock_in")
+    for attendance in attendance_records:
+        attendance_by_employee_date[(attendance.employee_id, attendance.date)] = attendance
+
+    roster = []
+    for shift, start, end, shift_status in shift_rows:
+        attendance = attendance_by_employee_date.get((shift.employee_id, shift.date))
+        if attendance is None:
+            clock_in_status = "Not clocked in"
+        elif attendance.clock_out is None:
+            clock_in_status = "Clocked in"
+        else:
+            clock_in_status = "Clocked out"
+        roster.append({
+            "shift": shift,
+            "start": start,
+            "end": end,
+            "shift_status": shift_status,
+            "clock_in_status": clock_in_status,
+            "clock_in": attendance.clock_in if attendance else None,
+        })
+    return roster
 
 
 def sales_by_business_day(sales, start_day, end_day):
@@ -143,26 +217,12 @@ def dashboard(request):
     actual_polyline = " ".join(f'{p["x"]},{p["actual_y"]}' for p in graph_points)
     budget_polyline = " ".join(f'{p["x"]},{p["budget_y"]}' for p in graph_points)
 
-    # Staff currently present: clocked in today with no clock-out, plus today's shift/station.
-    from staff.models import Attendance, Shift
-    present = []
-    attendance_qs = Attendance.objects.filter(
-        Q(employee__section__in=sections)
-        | Q(employee__additional_section__in=sections),
-        date=today,
-        clock_in__isnull=False,
-        clock_out__isnull=True,
-    ).select_related(
-        "employee",
-        "employee__branch",
-        "employee__section",
-        "employee__additional_section",
-    )
-    shifts = Shift.objects.filter(employee__in=[a.employee_id for a in attendance_qs], date=today).select_related("section")
-    shift_map = {s.employee_id: s for s in shifts}
-    for attendance in attendance_qs:
-        shift = shift_map.get(attendance.employee_id)
-        present.append({"employee": attendance.employee, "clock_in": attendance.clock_in, "shift": shift, "station": shift.station if shift and shift.station else "Not assigned"})
+    current_shift_staff = current_shift_roster(sections, now)
+    present = [
+        row for row in current_shift_staff
+        if row["shift_status"] == "On shift"
+        and row["clock_in_status"] == "Clocked in"
+    ]
 
     context = {
         "branches": branches, "sections": sections, "products_count": products.count(),
@@ -176,7 +236,8 @@ def dashboard(request):
         "low_stock_count": stock_counts["critical"], "current_sales": current_sales,
         "current_transactions": current_transactions, "current_transaction_count": current_transaction_count, "mtd_sales": mtd_sales,
         "budget_total": budget_total, "stock_gauges": stock_gauges, "stock_total": sum(stock_counts.values()),
-        "present_staff": present, "graph_points": graph_points, "actual_polyline": actual_polyline,
+        "present_staff": present, "current_shift_staff": current_shift_staff,
+        "graph_points": graph_points, "actual_polyline": actual_polyline,
         "budget_polyline": budget_polyline, "graph_max": max_value, "month_label": month_start.strftime("%B %Y"),
         "business_day_label": current_business_day.strftime("%A, %d %b"),
         "calendar_month_label": today.strftime("%B %Y"),
@@ -351,6 +412,119 @@ def reports(request):
         "can_view_audit":request.user.has_admin_access(),
         "audit_count":AuditLog.objects.filter(entity__in=["StockTransaction","StockTransfer","Employee","PurchaseRequest"]).count()
         if request.user.has_admin_access() else 0})
+
+
+@login_required
+def staff_hours_report(request):
+    today = timezone.localtime().date()
+    now = timezone.localtime()
+    current_month = today.replace(day=1)
+    form = StaffHoursReportForm(
+        request.GET or None,
+        initial={"month": current_month},
+    )
+    month_start = current_month
+    if request.GET and form.is_valid():
+        month_start = form.cleaned_data["month"]
+    month_end = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+    sections = scoped_sections(request.user)
+    employees = Employee.objects.filter(
+        Q(section__in=sections) | Q(additional_section__in=sections),
+    ).select_related("branch").distinct().order_by(
+        "branch__name",
+        "last_name",
+        "first_name",
+    )
+    employee_ids = list(employees.values_list("pk", flat=True))
+    totals = {
+        employee_id: {
+            "scheduled_dates": set(),
+            "scheduled_hours": Decimal("0"),
+            "worked_dates": set(),
+            "worked_hours": Decimal("0"),
+            "incomplete_clock_ins": 0,
+        }
+        for employee_id in employee_ids
+    }
+
+    scheduled_shifts = Shift.objects.filter(
+        employee_id__in=employee_ids,
+        section__in=sections,
+        date__gte=month_start,
+        date__lt=month_end,
+    ).only("employee_id", "date", "start_time", "end_time")
+    for shift in scheduled_shifts:
+        employee_totals = totals[shift.employee_id]
+        employee_totals["scheduled_dates"].add(shift.date)
+        employee_totals["scheduled_hours"] += duration_in_hours(
+            *shift_window(shift)
+        )
+
+    active_clock_ins = {
+        (row["shift"].employee_id, row["shift"].date)
+        for row in current_shift_roster(sections, now)
+        if row["shift_status"] == "On shift"
+        and row["clock_in_status"] == "Clocked in"
+    }
+    incomplete_clock_ins = 0
+    attendance_records = Attendance.objects.filter(
+        employee_id__in=employee_ids,
+        date__gte=month_start,
+        date__lt=month_end,
+        clock_in__isnull=False,
+    ).order_by("date", "clock_in")
+    for attendance in attendance_records:
+        employee_totals = totals[attendance.employee_id]
+        employee_totals["worked_dates"].add(attendance.date)
+        if attendance.clock_out is not None:
+            clock_out = attendance.clock_out
+        elif (
+            attendance.clock_in <= now
+            and (
+                attendance.date == today
+                or (attendance.employee_id, attendance.date) in active_clock_ins
+            )
+        ):
+            clock_out = now
+        else:
+            employee_totals["incomplete_clock_ins"] += 1
+            incomplete_clock_ins += 1
+            continue
+
+        if clock_out < attendance.clock_in:
+            employee_totals["incomplete_clock_ins"] += 1
+            incomplete_clock_ins += 1
+            continue
+        employee_totals["worked_hours"] += duration_in_hours(
+            attendance.clock_in,
+            clock_out,
+        )
+
+    report_rows = []
+    for employee in employees:
+        employee_totals = totals[employee.pk]
+        scheduled_hours = employee_totals["scheduled_hours"].quantize(Decimal("0.01"))
+        worked_hours = employee_totals["worked_hours"].quantize(Decimal("0.01"))
+        report_rows.append({
+            "employee": employee,
+            "scheduled_days": len(employee_totals["scheduled_dates"]),
+            "scheduled_hours": scheduled_hours,
+            "worked_days": len(employee_totals["worked_dates"]),
+            "worked_hours": worked_hours,
+            "variance": worked_hours - scheduled_hours,
+            "incomplete_clock_ins": employee_totals["incomplete_clock_ins"],
+        })
+
+    return render(request, "dashboard/staff_hours.html", {
+        "page_title": "Employee Hours",
+        "form": form,
+        "month_start": month_start,
+        "month_label": month_start.strftime("%B %Y"),
+        "report_rows": report_rows,
+        "incomplete_clock_ins": incomplete_clock_ins,
+    })
+
 
 @login_required
 def audit_logs(request):

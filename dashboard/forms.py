@@ -314,3 +314,14 @@ class SalesBudgetForm(StyledFormMixin, forms.Form):
     def clean_month(self):
         value = self.cleaned_data["month"]
         return value.replace(day=1)
+
+
+class StaffHoursReportForm(StyledFormMixin, forms.Form):
+    month = forms.DateField(
+        widget=forms.DateInput(attrs={"type": "month"}, format="%Y-%m"),
+        input_formats=["%Y-%m"],
+        label="Month",
+    )
+
+    def clean_month(self):
+        return self.cleaned_data["month"].replace(day=1)
