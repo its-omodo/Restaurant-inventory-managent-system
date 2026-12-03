@@ -1054,21 +1054,34 @@ class BranchChoiceFormTests(TestCase):
             for row in response.context["report_rows"]
         }
         self.assertEqual(
-            rows[employee.pk]["scheduled_hours"],
-            Decimal("14.00"),
+            rows[employee.pk]["expected_hours"],
+            Decimal("212.57"),
         )
         self.assertEqual(rows[employee.pk]["scheduled_days"], 2)
         self.assertEqual(rows[employee.pk]["worked_hours"], Decimal("16.00"))
         self.assertEqual(rows[employee.pk]["worked_days"], 3)
-        self.assertEqual(rows[employee.pk]["variance"], Decimal("2.00"))
+        self.assertEqual(rows[employee.pk]["variance"], Decimal("-196.57"))
         self.assertEqual(rows[underworked_employee.pk]["worked_days"], 1)
-        self.assertEqual(rows[underworked_employee.pk]["variance"], Decimal("-8.00"))
+        self.assertEqual(
+            rows[underworked_employee.pk]["variance"],
+            Decimal("-212.57"),
+        )
         self.assertEqual(
             rows[underworked_employee.pk]["incomplete_clock_ins"],
             1,
         )
         self.assertEqual(response.context["incomplete_clock_ins"], 1)
         self.assertNotIn(outside_employee.pk, rows)
+
+        february_response = self.client.get(
+            reverse("staff_hours_report"),
+            {"month": "2026-02"},
+        )
+        february_rows = february_response.context["report_rows"]
+        self.assertEqual(
+            february_rows[0]["expected_hours"],
+            Decimal("192.00"),
+        )
 
     def test_audit_and_system_administration_navigation_is_admin_only(self):
         branch_user = get_user_model().objects.create_user(

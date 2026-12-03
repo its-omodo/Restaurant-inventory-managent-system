@@ -926,6 +926,10 @@ def staff_hours_report(request):
     if request.GET and form.is_valid():
         month_start = form.cleaned_data["month"]
     month_end = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    days_in_month = (month_end - month_start).days
+    expected_hours = (
+        Decimal(days_in_month) * Decimal("8") * Decimal("6") / Decimal("7")
+    ).quantize(Decimal("0.01"))
 
     sections = scoped_sections(request.user)
     employees = Employee.objects.filter(
@@ -939,7 +943,6 @@ def staff_hours_report(request):
     totals = {
         employee_id: {
             "scheduled_dates": set(),
-            "scheduled_hours": Decimal("0"),
             "worked_dates": set(),
             "worked_hours": Decimal("0"),
             "incomplete_clock_ins": 0,
@@ -952,13 +955,10 @@ def staff_hours_report(request):
         section__in=sections,
         date__gte=month_start,
         date__lt=month_end,
-    ).only("employee_id", "date", "start_time", "end_time")
+    ).only("employee_id", "date")
     for shift in scheduled_shifts:
         employee_totals = totals[shift.employee_id]
         employee_totals["scheduled_dates"].add(shift.date)
-        employee_totals["scheduled_hours"] += duration_in_hours(
-            *shift_window(shift)
-        )
 
     active_clock_ins = {
         (row["employee"].pk, row["attendance_date"])
@@ -1003,15 +1003,14 @@ def staff_hours_report(request):
     report_rows = []
     for employee in employees:
         employee_totals = totals[employee.pk]
-        scheduled_hours = employee_totals["scheduled_hours"].quantize(Decimal("0.01"))
         worked_hours = employee_totals["worked_hours"].quantize(Decimal("0.01"))
         report_rows.append({
             "employee": employee,
             "scheduled_days": len(employee_totals["scheduled_dates"]),
-            "scheduled_hours": scheduled_hours,
+            "expected_hours": expected_hours,
             "worked_days": len(employee_totals["worked_dates"]),
             "worked_hours": worked_hours,
-            "variance": worked_hours - scheduled_hours,
+            "variance": worked_hours - expected_hours,
             "incomplete_clock_ins": employee_totals["incomplete_clock_ins"],
         })
 

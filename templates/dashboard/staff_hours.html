@@ -18,7 +18,7 @@
   </div>
 </form>
 
-<p class="muted">Expected hours are the total duration of scheduled shifts. Worked days count attendance dates with a clock-in. Today's open shifts count through the current time; older open clock-ins are excluded until corrected.</p>
+<p class="muted">Expected hours are based on 8 hours per day with one day off per week (6/7 of the days in the month). Worked days count attendance dates with a clock-in. Today's open shifts count through the current time; older open clock-ins are excluded until corrected.</p>
 {% if incomplete_clock_ins %}
 <div class="alert error">{{ incomplete_clock_ins }} open or invalid clock-in record{{ incomplete_clock_ins|pluralize }} need attention; their hours are not included.</div>
 {% endif %}
@@ -29,7 +29,7 @@
       <tr>
         <th>Employee</th>
         <th>Branch</th>
-        <th>Scheduled Days</th>
+        <th>Shift Days</th>
         <th>Expected Hours</th>
         <th>Days Worked</th>
         <th>Hours Worked</th>
@@ -42,7 +42,7 @@
         <td>{{ row.employee.employee_number }}<br><b>{{ row.employee.first_name }} {{ row.employee.last_name }}</b></td>
         <td>{{ row.employee.branch.name }}</td>
         <td>{{ row.scheduled_days }}</td>
-        <td>{{ row.scheduled_hours|floatformat:2 }}</td>
+        <td>{{ row.expected_hours|floatformat:2 }}</td>
         <td>{{ row.worked_days }}</td>
         <td>{{ row.worked_hours|floatformat:2 }}</td>
         <td>{% if row.variance > 0 %}+{% endif %}{{ row.variance|floatformat:2 }}{% if row.variance > 0 %} more{% elif row.variance < 0 %} less{% else %} on target{% endif %}</td>
