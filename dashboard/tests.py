@@ -450,6 +450,7 @@ class BranchChoiceFormTests(TestCase):
             branch=self.branch,
             section=self.section,
             additional_section=self.pizza_section,
+            id_number="123456789",
         )
         chicken_only_employee = Employee.objects.create(
             employee_number="CHICKEN-ONLY",
@@ -471,6 +472,8 @@ class BranchChoiceFormTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, dual_section_employee.employee_number)
+        self.assertContains(response, "National ID Number")
+        self.assertContains(response, dual_section_employee.id_number)
         self.assertContains(response, "Chicken and Pizza")
         self.assertNotContains(response, chicken_only_employee.employee_number)
 
