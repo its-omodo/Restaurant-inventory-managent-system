@@ -222,7 +222,10 @@ def render_form(request, form, title, description=""):
 @login_required
 def dashboard(request):
     sections = scoped_sections(request.user)
-    branches = Branch.objects.filter(sections__in=sections).distinct()
+    if request.user.role in {Role.RGM, Role.SS}:
+        branches = request.user.branches.all().order_by("name")
+    else:
+        branches = Branch.objects.filter(sections__in=sections).distinct()
     products = Product.objects.filter(section__in=sections, active=True).select_related("section", "section__branch")
 
     # Business days run from 08:00 until 04:00 the following day in local time.

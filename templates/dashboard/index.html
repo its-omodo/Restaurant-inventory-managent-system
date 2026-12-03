@@ -48,7 +48,38 @@
   </section>
 </div>
 
-<div class="grid"><div class="section-card"><h2>Sections</h2><p class="muted">Chicken and Pizza remain separate operating sections inside each branch.</p>{% for section in sections %}<div style="padding:12px 0;border-bottom:1px solid var(--line)"><span class="pill {% if section.name == 'CHICKEN' %}chicken{% else %}pizza{% endif %}">{{ section.get_name_display }}</span> <a href="{% url 'section_detail' section.id %}">{{ section.branch.name }}</a></div>{% empty %}<div class="empty">No sections assigned.</div>{% endfor %}</div><div class="section-card"><h2>Quick Actions</h2><div class="actions" style="margin-top:15px"><a class="btn" href="{% url 'receive_stock' %}">Receive Stock</a><a class="btn secondary" href="{% url 'issue_stock' %}">Issue Stock</a><a class="btn secondary" href="{% url 'adjust_stock' %}">Adjust Stock</a><a class="btn secondary" href="{% url 'transfer_stock' %}">Stock Transfer</a><a class="btn secondary" href="{% url 'create_purchase_request' %}">Purchase Request</a></div></div></div>
+<div class="grid">
+  <div class="section-card">
+    <h2>Sections</h2>
+    <p class="muted">Chicken and Pizza remain separate operating sections inside each branch.</p>
+    {% if request.user.role == 'RGM' or request.user.role == 'SS' %}
+      {% for branch in branches %}
+        <div style="padding:12px 0;border-bottom:1px solid var(--line)">
+          <strong>{{ branch.name }}</strong>
+          <div class="actions" style="margin-top:8px">
+            {% for section in sections %}
+              {% if section.branch_id == branch.pk %}
+                <a class="pill {% if section.name == 'CHICKEN' %}chicken{% else %}pizza{% endif %}" href="{% url 'section_detail' section.id %}">{{ section.get_name_display }}</a>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </div>
+      {% empty %}
+        <div class="empty">No assigned branches.</div>
+      {% endfor %}
+    {% else %}
+      {% for section in sections %}
+        <div style="padding:12px 0;border-bottom:1px solid var(--line)">
+          <span class="pill {% if section.name == 'CHICKEN' %}chicken{% else %}pizza{% endif %}">{{ section.get_name_display }}</span>
+          <a href="{% url 'section_detail' section.id %}">{{ section.branch.name }}</a>
+        </div>
+      {% empty %}
+        <div class="empty">No sections assigned.</div>
+      {% endfor %}
+    {% endif %}
+  </div>
+  <div class="section-card"><h2>Quick Actions</h2><div class="actions" style="margin-top:15px"><a class="btn" href="{% url 'receive_stock' %}">Receive Stock</a><a class="btn secondary" href="{% url 'issue_stock' %}">Issue Stock</a><a class="btn secondary" href="{% url 'adjust_stock' %}">Adjust Stock</a><a class="btn secondary" href="{% url 'transfer_stock' %}">Stock Transfer</a><a class="btn secondary" href="{% url 'create_purchase_request' %}">Purchase Request</a></div></div>
+</div>
 {% endblock %}
 
 <script>

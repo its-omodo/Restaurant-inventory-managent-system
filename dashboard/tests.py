@@ -454,6 +454,27 @@ class BranchChoiceFormTests(TestCase):
                     {self.section.pk, self.pizza_section.pk},
                 )
 
+    def test_dashboard_sections_only_show_branches_assigned_to_rgm_and_ss(self):
+        for role in (Role.RGM, Role.SS):
+            with self.subTest(role=role):
+                user = get_user_model().objects.create_user(
+                    username=f"sections-{role.lower()}",
+                    password="test-password",
+                    role=role,
+                )
+                user.branches.add(self.branch)
+                self.client.force_login(user)
+
+                response = self.client.get(reverse("dashboard"))
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    set(response.context["branches"].values_list("pk", flat=True)),
+                    {self.branch.pk},
+                )
+                self.assertContains(response, self.branch.name)
+                self.assertNotContains(response, self.other_branch.name)
+
     def test_above_store_has_all_branch_sections(self):
         user = get_user_model().objects.create_user(
             username="above-store-user",
