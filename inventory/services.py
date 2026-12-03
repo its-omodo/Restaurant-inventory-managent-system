@@ -1,11 +1,20 @@
 from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 from .models import Product, StockTransaction
 
 
-def stock_balance(product):
-    qs = StockTransaction.objects.filter(product=product)
+def stock_balance(product, as_of=None):
+    as_of = as_of or timezone.now()
+    qs = StockTransaction.objects.filter(
+        product=product,
+        effective_at__lte=as_of,
+    ).filter(
+        Q(opening_stock_line__isnull=True)
+        | Q(opening_stock_line__superseded=False)
+    )
     total = Decimal("0")
     for tx in qs.only("transaction_type", "quantity"):
         if tx.transaction_type in (StockTransaction.Type.IN, StockTransaction.Type.TRANSFER):

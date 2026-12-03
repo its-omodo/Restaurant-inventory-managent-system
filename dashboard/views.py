@@ -2,7 +2,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from datetime import datetime, time, timedelta
 from decimal import Decimal
@@ -10,14 +10,32 @@ import calendar
 from django.shortcuts import get_object_or_404, redirect, render
 from accounts.models import Role
 from branches.models import Branch, Section
-from inventory.models import Product, StockTransaction
+from inventory.models import (
+    OpeningStockCount,
+    OpeningStockCountLine,
+    Product,
+    StockTransaction,
+)
 from inventory.services import adjust_stock, issue_stock, receive_stock, stock_balance, transfer_stock
 from staff.models import Attendance, Employee, Shift
 from purchasing.models import Supplier, PurchaseRequest, PurchaseRequestItem
 from audit.models import AuditLog
 from audit.services import log_action
 from sales.models import SaleTransaction, SalesBudget
-from .forms import StockMovementForm, AdjustmentForm, TransferForm, EmployeeForm, StaffClockInForm, PurchaseRequestForm, ApprovalForm, SaleTransactionForm, SalesBudgetForm, StaffHoursReportForm
+from .forms import (
+    AdjustmentForm,
+    ApprovalForm,
+    EmployeeForm,
+    PhysicalCountForm,
+    PurchaseRequestForm,
+    SaleTransactionForm,
+    SalesBudgetForm,
+    StaffClockInForm,
+    StaffHoursReportForm,
+    StockMovementForm,
+    TransferForm,
+)
+from .report_exports import excel_download, pdf_download
 
 
 def business_day_date(local_now):
@@ -30,6 +48,14 @@ def business_day_window(day):
     start = timezone.make_aware(datetime.combine(day, time(8)))
     end = timezone.make_aware(datetime.combine(day + timedelta(days=1), time(4)))
     return start, end
+
+
+def next_business_day_start(now):
+    local_now = timezone.localtime(now)
+    next_start = timezone.make_aware(datetime.combine(local_now.date(), time(8)))
+    if local_now >= next_start:
+        next_start += timedelta(days=1)
+    return next_start
 
 
 def shift_window(shift):
@@ -361,8 +387,277 @@ def set_sales_budget(request):
 def inventory(request):
     sections = scoped_sections(request.user)
     products = Product.objects.filter(section__in=sections, active=True).select_related("section", "category")
-    rows = [(p, stock_balance(p)) for p in products]
+    as_of = timezone.now()
+    rows = [(product, stock_balance(product, as_of=as_of)) for product in products]
     return render(request, "dashboard/inventory.html", {"page_title":"Inventory", "products":products, "rows":rows, "sections":sections})
+
+
+@login_required
+def physical_stock_count(request):
+    sections = scoped_sections(request.user)
+    products = list(
+        Product.objects.filter(section__in=sections, active=True)
+        .select_related("section", "section__branch")
+        .order_by("section__branch__name", "section__name", "name")
+    )
+    form = PhysicalCountForm(products, request.POST or None)
+    as_of = timezone.now()
+    rows = [
+        {
+            "product": product,
+            "expected": stock_balance(product, as_of=as_of),
+            "count_field": form[f"actual_{product.pk}"],
+        }
+        for product in products
+    ]
+
+    if request.method == "POST" and form.is_valid():
+        submitted_at = timezone.now()
+        effective_at = next_business_day_start(submitted_at)
+        with transaction.atomic():
+            OpeningStockCountLine.objects.filter(
+                product__in=products,
+                opening_stock_count__effective_at=effective_at,
+                superseded=False,
+            ).update(superseded=True)
+            opening_stock = OpeningStockCount.objects.create(
+                submitted_by=request.user,
+                effective_at=effective_at,
+            )
+            for product in products:
+                expected = stock_balance(product, as_of=submitted_at)
+                actual = form.cleaned_data[f"actual_{product.pk}"]
+                variance = actual - expected
+                count_line = OpeningStockCountLine.objects.create(
+                    opening_stock_count=opening_stock,
+                    product=product,
+                    expected_quantity=expected,
+                    actual_quantity=actual,
+                    variance=variance,
+                )
+                if variance:
+                    adjustment = StockTransaction(
+                        product=product,
+                        branch=product.section.branch,
+                        section=product.section,
+                        transaction_type=StockTransaction.Type.ADJUSTMENT,
+                        quantity=variance,
+                        reason=f"Opening stock count #{opening_stock.pk}",
+                        effective_at=effective_at,
+                        created_by=request.user,
+                        opening_stock_line=count_line,
+                    )
+                    adjustment.full_clean()
+                    adjustment.save()
+            log_action(
+                request,
+                "SUBMIT_OPENING_STOCK",
+                "OpeningStockCount",
+                opening_stock.pk,
+                f"Scheduled stock count for {timezone.localtime(effective_at):%Y-%m-%d %H:%M}",
+            )
+        messages.success(
+            request,
+            "Physical count submitted. Its variance will be reflected from "
+            f"{timezone.localtime(effective_at):%A, %d %B %Y at %H:%M}.",
+        )
+        return redirect("opening_stock_reports")
+
+    return render(request, "dashboard/physical_stock_count.html", {
+        "page_title": "Capture Physical Stock",
+        "form": form,
+        "rows": rows,
+        "next_business_day_start": next_business_day_start(as_of),
+    })
+
+
+@login_required
+def stock_at_hand_pdf(request):
+    return _stock_at_hand_export(request, spreadsheet=False)
+
+
+@login_required
+def stock_at_hand_excel(request):
+    return _stock_at_hand_export(request, spreadsheet=True)
+
+
+def _stock_at_hand_export(request, *, spreadsheet):
+    sections = scoped_sections(request.user)
+    products = Product.objects.filter(
+        section__in=sections,
+        active=True,
+    ).select_related("section", "section__branch").order_by(
+        "section__branch__name",
+        "section__name",
+        "name",
+    )
+    as_of = timezone.now()
+    rows = [
+        (
+            f"{product.sku} - {product.name}",
+            product.section.branch.name,
+            product.section.get_name_display(),
+            stock_balance(product, as_of=as_of),
+            product.get_unit_display(),
+        )
+        for product in products
+    ]
+    summary = f"Generated {timezone.localtime(as_of):%Y-%m-%d %H:%M:%S}"
+    if spreadsheet:
+        return excel_download(
+            filename="stock_at_hand.xlsx",
+            title="Stock at Hand",
+            headers=["Item", "Branch", "Section", "Stock on Hand", "UoM"],
+            rows=rows,
+            summary=summary,
+        )
+    return pdf_download(
+        filename="stock_at_hand.pdf",
+        title="Stock at Hand",
+        headers=["Item", "Branch", "Section", "Stock on Hand", "UoM"],
+        rows=rows,
+        summary=summary,
+    )
+
+
+@login_required
+def opening_stock_reports(request):
+    sections = scoped_sections(request.user)
+    opening_stocks = OpeningStockCount.objects.filter(
+        lines__product__section__in=sections,
+    ).select_related("submitted_by").annotate(
+        superseded_lines=Count(
+            "lines",
+            filter=Q(lines__superseded=True),
+        ),
+        active_lines=Count(
+            "lines",
+            filter=Q(lines__superseded=False),
+        ),
+    ).distinct()
+    return render(request, "dashboard/opening_stock_reports.html", {
+        "page_title": "Opening Stock",
+        "opening_stocks": opening_stocks,
+        "now": timezone.now(),
+    })
+
+
+def _opening_stock_export(request, opening_stock_id, *, spreadsheet):
+    sections = scoped_sections(request.user)
+    opening_stock = get_object_or_404(
+        OpeningStockCount.objects.filter(
+            lines__product__section__in=sections,
+        ).distinct(),
+        pk=opening_stock_id,
+    )
+    lines = opening_stock.lines.filter(
+        product__section__in=sections,
+    ).select_related(
+        "product",
+        "product__section",
+        "product__section__branch",
+    ).order_by(
+        "product__section__branch__name",
+        "product__section__name",
+        "product__name",
+    )
+    export_time = timezone.now()
+    rows = [
+        (
+            f"{line.product.sku} - {line.product.name}",
+            line.product.section.branch.name,
+            line.product.section.get_name_display(),
+            line.expected_quantity,
+            line.actual_quantity,
+            line.variance,
+            line.product.get_unit_display(),
+            (
+                "Superseded"
+                if line.superseded
+                else (
+                    "Scheduled"
+                    if opening_stock.effective_at > export_time
+                    else "Effective"
+                )
+            ),
+        )
+        for line in lines
+    ]
+    summary = (
+        f"Submitted {timezone.localtime(opening_stock.submitted_at):%Y-%m-%d %H:%M}; "
+        f"effective {timezone.localtime(opening_stock.effective_at):%Y-%m-%d %H:%M}"
+    )
+    if spreadsheet:
+        return excel_download(
+            filename="opening_stock.xlsx",
+            title="Opening Stock",
+            headers=[
+                "Item",
+                "Branch",
+                "Section",
+                "Expected",
+                "Actual Count",
+                "Variance",
+                "UoM",
+                "Status",
+            ],
+            rows=rows,
+            summary=summary,
+        )
+    return pdf_download(
+        filename="opening_stock.pdf",
+        title="Opening Stock",
+        headers=[
+            "Item",
+            "Branch",
+            "Section",
+            "Expected",
+            "Actual Count",
+            "Variance",
+            "UoM",
+            "Status",
+        ],
+        rows=rows,
+        summary=summary,
+    )
+
+
+@login_required
+def opening_stock_pdf(request, opening_stock_id):
+    return _opening_stock_export(request, opening_stock_id, spreadsheet=False)
+
+
+@login_required
+def opening_stock_excel(request, opening_stock_id):
+    return _opening_stock_export(request, opening_stock_id, spreadsheet=True)
+
+
+@login_required
+def physical_count_sheet_pdf(request):
+    sections = scoped_sections(request.user)
+    products = Product.objects.filter(
+        section__in=sections,
+        active=True,
+    ).select_related("section").order_by(
+        "section__branch__name",
+        "section__name",
+        "name",
+    )
+    rows = [
+        (
+            f"{product.sku} - {product.name}",
+            product.get_unit_display(),
+            "-",
+        )
+        for product in products
+    ]
+    return pdf_download(
+        filename="physical_count_sheet.pdf",
+        title="Physical Inventory Count",
+        headers=["Item", "UoM", "Actual Count"],
+        rows=rows,
+    )
+
 
 @login_required
 def receive(request):

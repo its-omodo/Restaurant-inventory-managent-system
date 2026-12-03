@@ -1,5 +1,6 @@
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from io import BytesIO
 from unittest.mock import patch
 
 from django import forms
@@ -8,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from openpyxl import load_workbook
 
 from accounts.models import Role
 from branches.models import Branch, Section
@@ -18,8 +20,21 @@ from dashboard.forms import (
     SalesBudgetForm,
     StaffClockInForm,
 )
-from dashboard.views import business_day_date, business_day_window, scoped_sections
+from dashboard.views import (
+    business_day_date,
+    business_day_window,
+    next_business_day_start,
+    scoped_sections,
+)
 from inventory.admin import StockTransactionAdminForm
+from inventory.models import (
+    Category,
+    OpeningStockCount,
+    OpeningStockCountLine,
+    Product,
+    StockTransaction,
+)
+from inventory.services import stock_balance
 from purchasing.admin import PurchaseRequestAdminForm
 from sales.models import SaleTransaction
 from sales.admin import SaleTransactionAdminForm
@@ -499,6 +514,177 @@ class BranchChoiceFormTests(TestCase):
                 timezone.make_aware(datetime(2026, 12, 1, 8, 0)),
                 timezone.make_aware(datetime(2026, 12, 2, 4, 0)),
             ),
+        )
+
+    def test_next_business_day_stock_opening_is_eight_am(self):
+        before_open = timezone.make_aware(datetime(2026, 12, 2, 7, 0))
+        after_open = timezone.make_aware(datetime(2026, 12, 2, 9, 0))
+
+        self.assertEqual(
+            next_business_day_start(before_open),
+            timezone.make_aware(datetime(2026, 12, 2, 8, 0)),
+        )
+        self.assertEqual(
+            next_business_day_start(after_open),
+            timezone.make_aware(datetime(2026, 12, 3, 8, 0)),
+        )
+
+    def test_physical_count_schedules_variance_and_exports_opening_stock(self):
+        category = Category.objects.create(name="Counted Food")
+        product = Product.objects.create(
+            name="Flour",
+            sku="COUNT-FLOUR",
+            category=category,
+            section=self.section,
+            unit=Product.Unit.KG,
+        )
+        user = get_user_model().objects.create_user(
+            username="count-rgm",
+            password="test-password",
+            role=Role.RGM,
+        )
+        user.branches.add(self.branch)
+        self.client.force_login(user)
+
+        submitted_at = timezone.make_aware(datetime(2026, 12, 2, 10))
+        effective_at = timezone.make_aware(datetime(2026, 12, 3, 8))
+        StockTransaction.objects.create(
+            product=product,
+            branch=self.branch,
+            section=self.section,
+            transaction_type=StockTransaction.Type.IN,
+            quantity=Decimal("10.00"),
+            effective_at=submitted_at - timedelta(hours=1),
+            created_by=user,
+        )
+        with patch("dashboard.views.timezone.now", return_value=submitted_at):
+            response = self.client.post(
+                reverse("physical_stock_count"),
+                {f"actual_{product.pk}": "7.50"},
+            )
+
+        self.assertRedirects(response, reverse("opening_stock_reports"))
+        opening_stock = OpeningStockCount.objects.get()
+        self.assertEqual(opening_stock.effective_at, effective_at)
+        line = OpeningStockCountLine.objects.get(
+            opening_stock_count=opening_stock,
+            product=product,
+        )
+        self.assertEqual(line.expected_quantity, Decimal("10.00"))
+        self.assertEqual(line.actual_quantity, Decimal("7.50"))
+        self.assertEqual(line.variance, Decimal("-2.50"))
+        self.assertEqual(
+            stock_balance(product, as_of=effective_at - timedelta(seconds=1)),
+            Decimal("10.00"),
+        )
+        self.assertEqual(
+            stock_balance(product, as_of=effective_at),
+            Decimal("7.50"),
+        )
+
+        response = self.client.get(reverse("opening_stock_reports"))
+        self.assertContains(response, "Opening Stock")
+        self.assertContains(
+            response,
+            reverse("opening_stock_excel", args=[opening_stock.pk]),
+        )
+        excel_response = self.client.get(
+            reverse("opening_stock_excel", args=[opening_stock.pk])
+        )
+        self.assertEqual(
+            excel_response["Content-Disposition"],
+            'attachment; filename="opening_stock.xlsx"',
+        )
+        workbook = load_workbook(
+            BytesIO(excel_response.content),
+            read_only=True,
+            data_only=True,
+        )
+        excel_rows = list(workbook.active.values)
+        workbook.close()
+        self.assertEqual(excel_rows[0][0], "Opening Stock")
+        self.assertEqual(excel_rows[2][4], "Actual Count")
+        self.assertEqual(excel_rows[3][4], 7.5)
+
+        pdf_response = self.client.get(
+            reverse("opening_stock_pdf", args=[opening_stock.pk])
+        )
+        self.assertEqual(pdf_response["Content-Type"], "application/pdf")
+        self.assertTrue(pdf_response.content.startswith(b"%PDF"))
+        self.assertEqual(
+            pdf_response["Content-Disposition"],
+            'attachment; filename="opening_stock.pdf"',
+        )
+
+        with patch("dashboard.views.timezone.now", return_value=submitted_at):
+            replacement_response = self.client.post(
+                reverse("physical_stock_count"),
+                {f"actual_{product.pk}": "6.00"},
+            )
+        self.assertRedirects(
+            replacement_response,
+            reverse("opening_stock_reports"),
+        )
+        line.refresh_from_db()
+        self.assertTrue(line.superseded)
+        replacement_line = OpeningStockCountLine.objects.get(
+            opening_stock_count__effective_at=effective_at,
+            product=product,
+            superseded=False,
+        )
+        self.assertEqual(replacement_line.actual_quantity, Decimal("6.00"))
+        self.assertEqual(
+            stock_balance(product, as_of=effective_at),
+            Decimal("6.00"),
+        )
+        self.assertContains(
+            self.client.get(reverse("opening_stock_reports")),
+            "Superseded",
+        )
+
+    def test_stock_at_hand_and_physical_count_sheet_downloads(self):
+        category = Category.objects.create(name="Exported Food")
+        Product.objects.create(
+            name="Rice",
+            sku="EXPORT-RICE",
+            category=category,
+            section=self.section,
+            unit=Product.Unit.KG,
+        )
+        user = get_user_model().objects.create_user(
+            username="export-rgm",
+            password="test-password",
+            role=Role.RGM,
+        )
+        user.branches.add(self.branch)
+        self.client.force_login(user)
+
+        excel_response = self.client.get(reverse("stock_at_hand_excel"))
+        self.assertEqual(
+            excel_response["Content-Disposition"],
+            'attachment; filename="stock_at_hand.xlsx"',
+        )
+        workbook = load_workbook(
+            BytesIO(excel_response.content),
+            read_only=True,
+            data_only=True,
+        )
+        self.assertEqual(workbook.active["A1"].value, "Stock at Hand")
+        self.assertIn("EXPORT-RICE", str(list(workbook.active.values)))
+        workbook.close()
+
+        pdf_response = self.client.get(reverse("stock_at_hand_pdf"))
+        self.assertEqual(pdf_response["Content-Type"], "application/pdf")
+        self.assertTrue(pdf_response.content.startswith(b"%PDF"))
+
+        count_sheet_response = self.client.get(
+            reverse("physical_count_sheet_pdf")
+        )
+        self.assertEqual(count_sheet_response["Content-Type"], "application/pdf")
+        self.assertTrue(count_sheet_response.content.startswith(b"%PDF"))
+        self.assertEqual(
+            count_sheet_response["Content-Disposition"],
+            'attachment; filename="physical_count_sheet.pdf"',
         )
 
     def test_dashboard_sales_use_business_day_windows(self):

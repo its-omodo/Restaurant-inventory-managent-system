@@ -1,0 +1,72 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>Capture Physical Stock</h1>
+    <div class="muted">Enter the actual count for each accessible inventory item.</div>
+  </div>
+</div>
+<section class="section-card">
+  <p>
+    The system will compare each count with current stock and schedule the variance
+    to take effect at the next business-day opening:
+    <strong>{{ next_business_day_start|date:"D, d M Y H:i" }}</strong>.
+  </p>
+  <form method="post">
+    {% csrf_token %}
+    {% for error in form.non_field_errors %}<div class="alert error">{{ error }}</div>{% endfor %}
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr><th>Item</th><th>Branch</th><th>Section</th><th>UoM</th><th>Expected Stock</th><th>Actual Count</th><th>Variance</th></tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            <tr data-physical-count-row data-expected="{{ row.expected }}">
+              <td>{{ row.product.sku }} · {{ row.product.name }}</td>
+              <td>{{ row.product.section.branch.name }}</td>
+              <td>{{ row.product.section.get_name_display }}</td>
+              <td>{{ row.product.get_unit_display }}</td>
+              <td>{{ row.expected|floatformat:2 }}</td>
+              <td>
+                {{ row.count_field }}
+                {% for error in row.count_field.errors %}<div class="field-error">{{ error }}</div>{% endfor %}
+              </td>
+              <td data-variance-output>—</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="7" class="empty">No active inventory items are available for counting.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if rows %}
+      <div class="actions" style="margin-top:16px">
+        <button class="btn" type="submit">Submit Opening Stock</button>
+        <a class="btn secondary" href="{% url 'inventory' %}">Cancel</a>
+      </div>
+    {% endif %}
+  </form>
+</section>
+<script>
+  (function () {
+    document.querySelectorAll("[data-physical-count-row]").forEach(function (row) {
+      var input = row.querySelector("[aria-label^='Actual count for']");
+      var output = row.querySelector("[data-variance-output]");
+      var expected = Number(row.dataset.expected);
+      function updateVariance() {
+        if (input.value === "") {
+          output.textContent = "—";
+          return;
+        }
+        var actual = Number(input.value);
+        output.textContent = Number.isFinite(actual)
+          ? (actual - expected).toFixed(2)
+          : "—";
+      }
+      input.addEventListener("input", updateVariance);
+      updateVariance();
+    });
+  })();
+</script>
+{% endblock %}

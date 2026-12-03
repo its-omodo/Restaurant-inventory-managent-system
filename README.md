@@ -15,6 +15,8 @@ Django-based multi-branch restaurant management system with Chicken and Pizza se
 - Issue Stock
 - Adjust Stock
 - Stock Transfer
+- Submit physical counts with variances applied at the next 08:00 business-day opening
+- Download Opening Stock, Stock at Hand, and printable Physical Count Sheet reports
 - Record Sale
 - Set Sales Budget
 - Create Employee with National ID Number, including the Marketing position

@@ -49,6 +49,34 @@ class AdjustmentForm(StyledFormMixin, forms.Form):
             raise ValidationError("Adjustment cannot be zero.")
         return value
 
+
+class PhysicalCountForm(StyledFormMixin, forms.Form):
+    def __init__(self, products, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.products = list(products)
+        for product in self.products:
+            self.fields[f"actual_{product.pk}"] = forms.DecimalField(
+                min_value=0,
+                max_digits=12,
+                decimal_places=2,
+                label="",
+                widget=forms.NumberInput(
+                    attrs={
+                        "class": "input",
+                        "min": "0",
+                        "step": "0.01",
+                        "aria-label": f"Actual count for {product.name}",
+                    }
+                ),
+            )
+
+    def clean(self):
+        cleaned = super().clean()
+        if not self.products:
+            raise ValidationError("There are no active products available to count.")
+        return cleaned
+
+
 class TransferForm(StyledFormMixin, forms.Form):
     product = forms.ModelChoiceField(queryset=Product.objects.none())
     destination_section = forms.ModelChoiceField(queryset=Section.objects.none(), label="Destination section")

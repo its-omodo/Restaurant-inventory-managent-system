@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>Opening Stock</h1>
+    <div class="muted">Submitted physical counts, their variances, and scheduled effective times.</div>
+  </div>
+  <a class="btn" href="{% url 'physical_stock_count' %}">Capture Physical Count</a>
+</div>
+<div class="table-scroll">
+  <table>
+    <thead>
+      <tr><th>Submitted</th><th>Effective From</th><th>Submitted By</th><th>Status</th><th>Downloads</th></tr>
+    </thead>
+    <tbody>
+      {% for opening_stock in opening_stocks %}
+        <tr>
+          <td>{{ opening_stock.submitted_at|date:"d M Y H:i" }}</td>
+          <td>{{ opening_stock.effective_at|date:"d M Y H:i" }}</td>
+          <td>{{ opening_stock.submitted_by.get_full_name|default:opening_stock.submitted_by.username }}</td>
+          <td>
+            {% if opening_stock.superseded_lines %}
+              {% if opening_stock.active_lines %}Partially superseded{% else %}Superseded{% endif %}
+            {% elif opening_stock.effective_at > now %}
+              Scheduled
+            {% else %}
+              Effective
+            {% endif %}
+          </td>
+          <td>
+            <div class="actions">
+              <a class="btn secondary small" href="{% url 'opening_stock_pdf' opening_stock.pk %}">PDF</a>
+              <a class="btn secondary small" href="{% url 'opening_stock_excel' opening_stock.pk %}">Excel</a>
+            </div>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="empty">No opening stock counts have been submitted.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
