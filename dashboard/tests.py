@@ -1,8 +1,13 @@
+from datetime import datetime, date
+from decimal import Decimal
+from unittest.mock import patch
+
 from django import forms
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import Role
 from branches.models import Branch, Section
@@ -12,8 +17,10 @@ from dashboard.forms import (
     SaleTransactionForm,
     SalesBudgetForm,
 )
+from dashboard.views import business_day_date, business_day_window, scoped_sections
 from inventory.admin import StockTransactionAdminForm
 from purchasing.admin import PurchaseRequestAdminForm
+from sales.models import SaleTransaction
 from sales.admin import SaleTransactionAdminForm
 from staff.admin import EmployeeAdminForm
 from staff.models import Employee
@@ -339,3 +346,113 @@ class BranchChoiceFormTests(TestCase):
         self.assertContains(response, dual_section_employee.employee_number)
         self.assertContains(response, "Chicken and Pizza")
         self.assertNotContains(response, chicken_only_employee.employee_number)
+
+    def test_rgm_and_ss_are_scoped_to_assigned_branches(self):
+        for role in (Role.RGM, Role.SS):
+            with self.subTest(role=role):
+                user = get_user_model().objects.create_user(
+                    username=f"branch-user-{role.lower()}",
+                    password="test-password",
+                    role=role,
+                )
+                user.branches.add(self.branch)
+
+                self.assertEqual(
+                    set(scoped_sections(user).values_list("pk", flat=True)),
+                    {self.section.pk, self.pizza_section.pk},
+                )
+
+    def test_above_store_has_all_branch_sections(self):
+        user = get_user_model().objects.create_user(
+            username="above-store-user",
+            password="test-password",
+            role=Role.ABOVE_STORE,
+        )
+
+        self.assertEqual(
+            set(scoped_sections(user).values_list("pk", flat=True)),
+            {self.section.pk, self.pizza_section.pk, self.other_section.pk},
+        )
+
+    def test_business_day_stays_open_until_four_am(self):
+        before_close = timezone.make_aware(datetime(2026, 12, 2, 3, 59))
+        at_close = timezone.make_aware(datetime(2026, 12, 2, 4, 0))
+
+        self.assertEqual(business_day_date(before_close), date(2026, 12, 1))
+        self.assertEqual(business_day_date(at_close), date(2026, 12, 2))
+        self.assertEqual(
+            business_day_window(date(2026, 12, 1)),
+            (
+                timezone.make_aware(datetime(2026, 12, 1, 8, 0)),
+                timezone.make_aware(datetime(2026, 12, 2, 4, 0)),
+            ),
+        )
+
+    def test_dashboard_sales_use_business_day_windows(self):
+        user = get_user_model().objects.create_user(
+            username="sales-rgm",
+            password="test-password",
+            role=Role.RGM,
+        )
+        user.branches.add(self.branch)
+
+        sales = (
+            ("before-open", datetime(2026, 12, 1, 7, 59), "100"),
+            ("tuesday-open", datetime(2026, 12, 1, 8, 0), "10"),
+            ("before-close", datetime(2026, 12, 2, 3, 59), "20"),
+            ("at-close", datetime(2026, 12, 2, 4, 0), "30"),
+            ("before-next-open", datetime(2026, 12, 2, 7, 59), "40"),
+            ("wednesday-open", datetime(2026, 12, 2, 8, 0), "50"),
+        )
+        for reference, transaction_time, amount in sales:
+            SaleTransaction.objects.create(
+                branch=self.branch,
+                section=self.section,
+                transaction_ref=reference,
+                amount=Decimal(amount),
+                transaction_time=timezone.make_aware(transaction_time),
+                recorded_by=user,
+            )
+
+        self.client.force_login(user)
+        dashboard_time = timezone.make_aware(datetime(2026, 12, 2, 10, 0))
+        with patch("dashboard.views.timezone.localtime", return_value=dashboard_time):
+            response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["current_sales"], Decimal("50"))
+        self.assertEqual(response.context["current_transaction_count"], 1)
+        self.assertEqual(response.context["mtd_sales"], Decimal("30"))
+        self.assertEqual(
+            response.context["current_transactions"][0].transaction_ref,
+            "wednesday-open",
+        )
+        self.assertEqual(response.context["graph_points"][0]["actual"], Decimal("30"))
+
+    def test_audit_and_system_administration_navigation_is_admin_only(self):
+        branch_user = get_user_model().objects.create_user(
+            username="branch-user",
+            password="test-password",
+            role=Role.SS,
+        )
+        self.client.force_login(branch_user)
+
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertNotContains(response, "Audit Log")
+        self.assertNotContains(response, "System Administration")
+        self.assertEqual(self.client.get(reverse("audit_logs")).status_code, 302)
+
+        admin_user = get_user_model().objects.create_user(
+            username="admin-user",
+            password="test-password",
+            role=Role.ADMIN,
+            is_staff=True,
+        )
+        self.client.force_login(admin_user)
+
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertContains(response, "Audit Log")
+        self.assertContains(response, "System Administration")
+        self.assertEqual(self.client.get(reverse("audit_logs")).status_code, 200)

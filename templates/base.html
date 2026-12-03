@@ -32,8 +32,8 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 <a href="{% url 'purchasing' %}" class="{% if page_title == 'Purchasing' %}active{% endif %}">Purchasing</a>
 <div class="group">Management</div>
 <a href="{% url 'reports' %}" class="{% if page_title == 'Reports' %}active{% endif %}">Reports</a>
-{% if request.user.has_global_access %}<a href="{% url 'audit_logs' %}" class="{% if page_title == 'Audit Log' %}active{% endif %}">Audit Log</a>{% endif %}
-{% if request.user.is_staff %}<a href="/admin/">System Administration</a>{% endif %}
+{% if request.user.has_admin_access %}<a href="{% url 'audit_logs' %}" class="{% if page_title == 'Audit Log' %}active{% endif %}">Audit Log</a>{% endif %}
+{% if request.user.has_admin_access and request.user.is_staff %}<a href="/admin/">System Administration</a>{% endif %}
 </nav>
 </aside>
 <section class="main">

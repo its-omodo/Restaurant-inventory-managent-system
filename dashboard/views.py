@@ -19,10 +19,47 @@ from audit.services import log_action
 from sales.models import SaleTransaction, SalesBudget
 from .forms import StockMovementForm, AdjustmentForm, TransferForm, EmployeeForm, PurchaseRequestForm, ApprovalForm, SaleTransactionForm, SalesBudgetForm
 
+
+def business_day_date(local_now):
+    if local_now.time() < time(4):
+        return local_now.date() - timedelta(days=1)
+    return local_now.date()
+
+
+def business_day_window(day):
+    start = timezone.make_aware(datetime.combine(day, time(8)))
+    end = timezone.make_aware(datetime.combine(day + timedelta(days=1), time(4)))
+    return start, end
+
+
+def sales_by_business_day(sales, start_day, end_day):
+    aggregates = {}
+    day_aliases = {}
+    day = start_day
+    while day < end_day:
+        alias = f"day_{len(day_aliases)}"
+        start, end = business_day_window(day)
+        aggregates[alias] = Sum(
+            "amount",
+            filter=Q(transaction_time__gte=start, transaction_time__lt=end),
+        )
+        day_aliases[day] = alias
+        day += timedelta(days=1)
+
+    if not aggregates:
+        return {}
+
+    totals = sales.aggregate(**aggregates)
+    return {
+        day: totals[alias] or Decimal("0")
+        for day, alias in day_aliases.items()
+    }
+
+
 def scoped_sections(user):
     if user.has_global_access():
         return Section.objects.select_related("branch").all()
-    if user.role == Role.RGM:
+    if user.role in {Role.RGM, Role.SS}:
         return Section.objects.filter(branch__in=user.branches.all()).select_related("branch")
     return user.sections.all().select_related("branch")
 
@@ -41,20 +78,27 @@ def dashboard(request):
     branches = Branch.objects.filter(sections__in=sections).distinct()
     products = Product.objects.filter(section__in=sections, active=True).select_related("section", "section__branch")
 
-    # Dashboard sales periods use Nairobi/local application time. MTD deliberately excludes today.
+    # Business days run from 08:00 until 04:00 the following day in local time.
     now = timezone.localtime()
     today = now.date()
-    month_start = today.replace(day=1)
-    yesterday_start = timezone.make_aware(datetime.combine(today - timedelta(days=1), time.min))
-    today_start = timezone.make_aware(datetime.combine(today, time.min))
-    tomorrow_start = today_start + timedelta(days=1)
+    current_business_day = business_day_date(now)
+    month_start = current_business_day.replace(day=1)
 
     accessible_sales = SaleTransaction.objects.filter(section__in=sections)
-    today_sales_qs = accessible_sales.filter(transaction_time__gte=today_start, transaction_time__lt=tomorrow_start)
+    business_day_start, business_day_end = business_day_window(current_business_day)
+    today_sales_qs = accessible_sales.filter(
+        transaction_time__gte=business_day_start,
+        transaction_time__lt=business_day_end,
+    )
     current_transaction_count = today_sales_qs.count()
     current_transactions = today_sales_qs.select_related("branch", "section")[:12]
     current_sales = today_sales_qs.aggregate(total=Sum("amount"))["total"] or Decimal("0")
-    mtd_sales = accessible_sales.filter(transaction_time__gte=timezone.make_aware(datetime.combine(month_start, time.min)), transaction_time__lt=today_start).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+    daily_actuals = sales_by_business_day(
+        accessible_sales,
+        month_start,
+        current_business_day,
+    )
+    mtd_sales = sum(daily_actuals.values(), Decimal("0"))
 
     # Stock health: critical <= minimum; healthy > minimum and <= maximum; above stockhold > maximum.
     stock_counts = {"critical": 0, "healthy": 0, "above": 0}
@@ -73,24 +117,22 @@ def dashboard(request):
         "above": {"count": stock_counts["above"], "pct": round(stock_counts["above"] * 100 / stock_total, 1)},
     }
 
-    # Budget and actuals are cumulative through yesterday so the graph compares like-for-like periods.
+    # Budget and actuals are cumulative through the last completed business day.
     budget_total = SalesBudget.objects.filter(branch__in=branches, month=month_start).aggregate(total=Sum("amount"))["total"] or Decimal("0")
-    daily_actuals = {}
-    sales_month_qs = accessible_sales.filter(transaction_time__gte=timezone.make_aware(datetime.combine(month_start, time.min)), transaction_time__lt=today_start)
-    for row in sales_month_qs.values("transaction_time__date").annotate(total=Sum("amount")):
-        daily_actuals[row["transaction_time__date"]] = row["total"] or Decimal("0")
 
-    days_in_month = calendar.monthrange(today.year, today.month)[1]
+    days_in_month = calendar.monthrange(current_business_day.year, current_business_day.month)[1]
     graph_points = []
     cumulative_actual = Decimal("0")
     max_value = max(float(budget_total), float(mtd_sales), 1.0)
     # Use a straight-line budget pace unless branch-specific daily budget allocation is later introduced.
-    for day in range(1, today.day):
-        d = month_start + timedelta(days=day - 1)
-        cumulative_actual += daily_actuals.get(d, Decimal("0"))
-        budget_cumulative = (budget_total * Decimal(day) / Decimal(days_in_month)) if budget_total else Decimal("0")
+    day = month_start
+    while day < current_business_day:
+        day_number = (day - month_start).days + 1
+        cumulative_actual += daily_actuals.get(day, Decimal("0"))
+        budget_cumulative = (budget_total * Decimal(day_number) / Decimal(days_in_month)) if budget_total else Decimal("0")
         max_value = max(max_value, float(cumulative_actual), float(budget_cumulative))
-        graph_points.append({"label": d.strftime("%d %b"), "actual": cumulative_actual, "budget": budget_cumulative})
+        graph_points.append({"label": day.strftime("%d %b"), "actual": cumulative_actual, "budget": budget_cumulative})
+        day += timedelta(days=1)
     graph_w, graph_h, graph_left, graph_right, graph_top, graph_bottom = 900, 300, 55, 880, 25, 255
     usable_w, usable_h = graph_right - graph_left, graph_bottom - graph_top
     for i, point in enumerate(graph_points):
@@ -135,7 +177,9 @@ def dashboard(request):
         "current_transactions": current_transactions, "current_transaction_count": current_transaction_count, "mtd_sales": mtd_sales,
         "budget_total": budget_total, "stock_gauges": stock_gauges, "stock_total": sum(stock_counts.values()),
         "present_staff": present, "graph_points": graph_points, "actual_polyline": actual_polyline,
-        "budget_polyline": budget_polyline, "graph_max": max_value, "month_label": today.strftime("%B %Y"),
+        "budget_polyline": budget_polyline, "graph_max": max_value, "month_label": month_start.strftime("%B %Y"),
+        "business_day_label": current_business_day.strftime("%A, %d %b"),
+        "calendar_month_label": today.strftime("%B %Y"),
         "page_title": "Dashboard",
     }
     return render(request, "dashboard/index.html", context)
@@ -304,12 +348,14 @@ def reports(request):
             active=True,
         ).distinct().count(),
         "transactions_count":StockTransaction.objects.filter(section__in=sections).count(),
-        "audit_count":AuditLog.objects.filter(entity__in=["StockTransaction","StockTransfer","Employee","PurchaseRequest"]).count()})
+        "can_view_audit":request.user.has_admin_access(),
+        "audit_count":AuditLog.objects.filter(entity__in=["StockTransaction","StockTransfer","Employee","PurchaseRequest"]).count()
+        if request.user.has_admin_access() else 0})
 
 @login_required
 def audit_logs(request):
-    if not request.user.has_global_access():
-        messages.error(request, "Only full-access roles can view the audit log.")
+    if not request.user.has_admin_access():
+        messages.error(request, "Only administrators can view the audit log.")
         return redirect("dashboard")
     logs = AuditLog.objects.select_related("user")[:250]
     return render(request, "dashboard/audit.html", {"page_title":"Audit Log", "logs":logs})

@@ -3,8 +3,8 @@
 Django-based multi-branch restaurant management system with Chicken and Pizza sections.
 
 ## Dashboard
-- Current sales: today's sales total and current-day transaction list.
-- Month-to-date sales: first day of the month through yesterday, excluding today's sales.
+- Current sales: transactions in the current business-day window, 08:00 through 04:00 the following day.
+- Month-to-date sales and the sales graph: completed business days in the month, excluding the current business day.
 - Monthly sales budget and cumulative actual-vs-budget line graph.
 - Stock gauges: Critical, Healthy, and Above Stockhold.
 - Staff currently present with section and assigned station.
@@ -21,6 +21,14 @@ Django-based multi-branch restaurant management system with Chicken and Pizza se
 - Create Purchase Request
 - Approve / Reject Purchase Request
 - Audit Log
+
+## User access
+
+Create login accounts in Django administration under **Users**. Assign users to
+**RGM** or **SS (Shift Supervisor)** and select one or more branches; their
+dashboard data is limited to those branches. **Above Store** accounts can view
+all branches. Only administrator accounts see the Audit Log and System
+Administration links.
 
 ## Setup
 

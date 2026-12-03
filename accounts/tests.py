@@ -6,7 +6,9 @@ from django.core import mail
 from django.core.management import call_command, CommandError
 from django.test import TestCase, override_settings
 
+from accounts.admin import AccountUserCreationForm
 from accounts.models import Role, User
+from branches.models import Branch
 
 
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
@@ -132,3 +134,79 @@ class AccountRecoveryTests(TestCase):
         )
         self.assertRedirects(response, "/password-reset/done/")
         self.assertEqual(mail.outbox, [])
+
+
+class AccountUserAssignmentTests(TestCase):
+    def setUp(self):
+        self.branch = Branch.objects.create(code="NORTH", name="North")
+
+    @override_settings(
+        STORAGES={
+            "default": {
+                "BACKEND": "django.core.files.storage.FileSystemStorage",
+            },
+            "staticfiles": {
+                "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+            },
+        }
+    )
+    def test_admin_add_user_form_includes_role_and_branch_assignment(self):
+        admin_user = User.objects.create_superuser(
+            username="site-admin",
+            password="A-unique-password-8492!",
+        )
+        self.client.force_login(admin_user)
+
+        response = self.client.get("/admin/accounts/user/add/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="id_role"')
+        self.assertContains(response, 'id="id_branches"')
+        self.assertContains(response, "accounts/user_branch_assignment.js")
+        self.assertContains(response, "SS (Shift Supervisor)")
+
+    def test_creation_form_requires_branch_for_rgm_and_ss(self):
+        for role in (Role.RGM, Role.SS):
+            with self.subTest(role=role):
+                form = AccountUserCreationForm(
+                    data={
+                        "username": f"user-{role.lower()}",
+                        "password1": "A-unique-password-8492!",
+                        "password2": "A-unique-password-8492!",
+                        "role": role,
+                    }
+                )
+
+                self.assertFalse(form.is_valid())
+                self.assertIn("branches", form.errors)
+
+    def test_creation_form_saves_branch_assignment(self):
+        form = AccountUserCreationForm(
+            data={
+                "username": "branch-manager",
+                "password1": "A-unique-password-8492!",
+                "password2": "A-unique-password-8492!",
+                "role": Role.RGM,
+                "branches": [self.branch.pk],
+            }
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        user = form.save()
+        self.assertEqual(user.role, Role.RGM)
+        self.assertEqual(list(user.branches.all()), [self.branch])
+
+    def test_above_store_can_be_created_without_branch_assignment(self):
+        form = AccountUserCreationForm(
+            data={
+                "username": "above-store",
+                "password1": "A-unique-password-8492!",
+                "password2": "A-unique-password-8492!",
+                "role": Role.ABOVE_STORE,
+            }
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        user = form.save()
+        self.assertTrue(user.has_global_access())
+        self.assertFalse(user.branches.exists())

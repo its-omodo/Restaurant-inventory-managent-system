@@ -1,20 +1,20 @@
 {% extends 'base.html' %}
 {% block content %}
 <div class="heading">
-  <div><h1>Dashboard</h1><div class="muted">Live operational view for your permitted branches and sections · {{ month_label }}</div></div>
+  <div><h1>Dashboard</h1><div class="muted">Live operational view for {{ calendar_month_label }}</div></div>
   <div class="actions"><a class="btn" href="{% url 'record_sale' %}">Record Sale</a>{% if request.user.has_global_access or request.user.role == 'RGM' %}<a class="btn secondary" href="{% url 'set_sales_budget' %}">Set Sales Budget</a>{% endif %}</div>
 </div>
 
 <div class="cards sales-cards">
-  <div class="card"><h3>Current Sales · Today</h3><div class="metric">KES {{ current_sales|floatformat:2 }}</div><div class="muted">{{ current_transaction_count }} transactions today · latest 12 shown below</div></div>
-  <div class="card"><h3>MTD Sales · Excluding Today</h3><div class="metric">KES {{ mtd_sales|floatformat:2 }}</div><div class="muted">1st through yesterday</div></div>
+  <div class="card"><h3>Current Sales · {{ business_day_label }}</h3><div class="metric">KES {{ current_sales|floatformat:2 }}</div><div class="muted">{{ current_transaction_count }} transactions · 08:00 to 04:00 next day · latest 12 shown below</div></div>
+  <div class="card"><h3>MTD Sales · Excluding Current Business Day</h3><div class="metric">KES {{ mtd_sales|floatformat:2 }}</div><div class="muted">1st through the last completed business day</div></div>
   <div class="card"><h3>Monthly Sales Budget</h3><div class="metric">KES {{ budget_total|floatformat:2 }}</div><div class="muted">{{ month_label }}</div></div>
   <div class="card"><h3>Staff Currently Present</h3><div class="metric">{{ present_staff|length }}</div><div class="muted">Clocked in with no clock-out</div></div>
 </div>
 
 <div class="dashboard-grid">
   <section class="section-card wide">
-    <div class="section-head"><div><h2>Sales vs Budget</h2><p class="muted">Cumulative sales through yesterday compared with the straight-line monthly budget pace.</p></div><div class="legend"><span><i class="dot actual"></i> Actual MTD</span><span><i class="dot budget"></i> Budget pace</span></div></div>
+    <div class="section-head"><div><h2>Sales vs Budget</h2><p class="muted">Cumulative sales through the last completed business day compared with the straight-line monthly budget pace.</p></div><div class="legend"><span><i class="dot actual"></i> Actual MTD</span><span><i class="dot budget"></i> Budget pace</span></div></div>
     {% if graph_points %}
     <div class="line-chart-wrap">
       <svg viewBox="0 0 900 300" class="line-chart" role="img" aria-label="Cumulative MTD sales against budget">
@@ -25,7 +25,7 @@
       </svg>
       <div class="chart-labels">{% for p in graph_points %}{% if forloop.first or forloop.last or forloop.counter|divisibleby:7 %}<span>{{ p.label }}</span>{% endif %}{% endfor %}</div>
     </div>
-    {% else %}<div class="empty">No completed days in this month yet. The graph will populate after the first day closes.</div>{% endif %}
+    {% else %}<div class="empty">No completed business days in this month yet. The graph will populate after the first business day closes at 04:00.</div>{% endif %}
   </section>
 
   <section class="section-card">
@@ -38,8 +38,8 @@
   </section>
 
   <section class="section-card wide">
-    <div class="section-head"><div><h2>Current Sales Transactions</h2><p class="muted">Today’s transactions, newest first.</p></div><a class="btn secondary small" href="{% url 'record_sale' %}">Record Sale</a></div>
-    <div class="table-scroll"><table><thead><tr><th>Time</th><th>Reference</th><th>Branch</th><th>Section</th><th>Amount</th></tr></thead><tbody>{% for tx in current_transactions %}<tr><td>{{ tx.transaction_time|date:"H:i:s" }}</td><td>{{ tx.transaction_ref }}</td><td>{{ tx.branch.name }}</td><td>{{ tx.section.get_name_display }}</td><td>KES {{ tx.amount|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="5" class="empty">No sales transactions recorded today.</td></tr>{% endfor %}</tbody></table></div>
+    <div class="section-head"><div><h2>Current Business Day Transactions</h2><p class="muted">{{ business_day_label }} · newest first.</p></div><a class="btn secondary small" href="{% url 'record_sale' %}">Record Sale</a></div>
+    <div class="table-scroll"><table><thead><tr><th>Time</th><th>Reference</th><th>Branch</th><th>Section</th><th>Amount</th></tr></thead><tbody>{% for tx in current_transactions %}<tr><td>{{ tx.transaction_time|date:"H:i:s" }}</td><td>{{ tx.transaction_ref }}</td><td>{{ tx.branch.name }}</td><td>{{ tx.section.get_name_display }}</td><td>KES {{ tx.amount|floatformat:2 }}</td></tr>{% empty %}<tr><td colspan="5" class="empty">No sales transactions recorded for this business day.</td></tr>{% endfor %}</tbody></table></div>
   </section>
 
   <section class="section-card">
