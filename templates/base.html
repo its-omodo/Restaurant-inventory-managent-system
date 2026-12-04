@@ -40,7 +40,7 @@ tbody tr:hover td{background:rgba(255,255,255,.5)}
 <body>
 <div class="layout">
 <aside class="sidebar">
-<div class="brand"><img class="brand-logo" src="{% static 'dashboard/starlight-logo.jpg' %}" alt="Starlight Restaurant"><small>{{ request.user.get_role_display }}</small></div>
+<div class="brand"><img class="brand-logo" src="{% static 'dashboard/starlight-logo.png' %}" alt="Starlight Restaurant"><small>{{ request.user.get_role_display }}</small></div>
 <nav class="nav">
 <div class="group">Overview</div>
 <a href="{% url 'dashboard' %}" class="{% if page_title == 'Dashboard' %}active{% endif %}">Dashboard</a>
