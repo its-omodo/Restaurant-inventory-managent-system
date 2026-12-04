@@ -10,8 +10,8 @@
     .box{width:min(420px,calc(100% - 36px));background:#fffdfb;border:1px solid #e8ddc4;border-radius:14px;padding:30px;box-shadow:0 16px 40px rgba(26,16,45,0.12)}
     .brand-logos{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;width:100%;height:138px;margin:0 auto 20px}
     .brand-logos img{pointer-events:none;user-select:none;-webkit-user-drag:none}
-    .brand-logo--starlight{display:block;flex:0 0 64px;width:100%;height:64px;object-fit:contain;filter:brightness(.65)}
-    .brand-logo--spice{display:block;flex:0 0 72px;width:72px;height:72px;object-fit:contain;filter:brightness(.85)}
+    .brand-logo--starlight{display:block;flex:0 0 64px;width:100%;height:64px;object-fit:contain}
+    .brand-logo--spice{display:block;flex:0 0 72px;width:72px;height:72px;object-fit:contain}
     .muted{color:#665678;margin-bottom:24px}
     label{display:block;font-weight:650;margin:14px 0 7px;color:#1a102d}
     input{width:100%;box-sizing:border-box;padding:11px 12px;border:1px solid #d9caad;border-radius:8px;font:inherit;background:#fff}
@@ -23,8 +23,8 @@
   <form class="box" method="post">
     {% csrf_token %}
     <div class="brand-logos">
-      <img class="brand-logo--starlight" src="{% static 'dashboard/starlight-logo.png' %}" alt="Starlight" draggable="false">
-      <img class="brand-logo--spice" src="{% static 'dashboard/spice-logo.png' %}" alt="With a little bit of spice" draggable="false">
+      <img class="brand-logo--starlight" src="{% static 'dashboard/starlight-logo-purple.png' %}" alt="Starlight" draggable="false">
+      <img class="brand-logo--spice" src="{% static 'dashboard/spice-logo-purple.png' %}" alt="With a little bit of spice" draggable="false">
     </div>
     <div class="muted">Sign in to continue to your dashboard.</div>
     {% if form.errors %}<div style="color:#b64545;margin-bottom:10px">Invalid username or password.</div>{% endif %}
