@@ -25,12 +25,7 @@ def add_chicken_products(apps, schema_editor):
     prefixes = {}
     for branch in branches:
         prefix = branch.name[:3]
-        if prefix in prefixes:
-            raise RuntimeError(
-                f"Branch names {prefixes[prefix]!r} and {branch.name!r} "
-                f"produce the same product SKU prefix {prefix!r}."
-            )
-        prefixes[prefix] = branch.name
+        prefixes[prefix] = prefixes.get(prefix, 0) + 1
 
     category = Category.objects.using(database).filter(
         name__iexact="Chicken Products"
@@ -44,9 +39,14 @@ def add_chicken_products(apps, schema_editor):
             name="CHICKEN",
         )
         sku_prefix = branch.name[:3]
+        # SKUs are globally unique, so disambiguate branches with shared prefixes.
+        if prefixes[sku_prefix] > 1:
+            sku_suffix = f"-{branch.pk}"
+        else:
+            sku_suffix = ""
 
         for name, minimum, maximum, cost in PRODUCTS:
-            sku = f"{sku_prefix}{name}"
+            sku = f"{sku_prefix}{name}{sku_suffix}"
             Product.objects.using(database).get_or_create(
                 sku=sku,
                 defaults={
