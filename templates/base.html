@@ -21,7 +21,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(-
 <style>
 :root{--glass-border:rgba(255,255,255,.72);--glass-shadow:0 14px 36px rgba(35,22,58,.13),0 3px 10px rgba(35,22,58,.06);--glass-highlight:inset 0 1px 0 rgba(255,255,255,.88)}
 body{background:radial-gradient(ellipse at 12% 8%,rgba(255,255,255,.88),transparent 38%),radial-gradient(ellipse at 88% 18%,rgba(216,200,255,.5),transparent 34%),linear-gradient(145deg,#f8f3ea 0%,#f0eaff 52%,#e9f2ff 100%);background-attachment:fixed}
-.sidebar .brand{padding:12px 16px 10px}.sidebar .brand-logos{display:flex;align-items:center;justify-content:center;gap:8px;min-height:76px}.sidebar .brand-logo--starlight{display:block;flex:1;min-width:0;height:72px;object-fit:contain}.sidebar .brand-logo--bistro{display:block;flex:0 0 68px;width:68px;height:42px;object-fit:contain}.sidebar .brand small{margin-top:2px;text-align:center}
+.sidebar .brand{padding:12px 16px 10px}.sidebar .brand-logos{display:flex;align-items:center;justify-content:center;gap:6px;min-height:100px}.sidebar .brand-logos img{pointer-events:none;user-select:none;-webkit-user-drag:none}.sidebar .brand-logo--starlight{display:block;flex:1;min-width:0;height:72px;object-fit:contain}.sidebar .brand-logo--spice{display:block;flex:0 0 96px;width:96px;height:96px;object-fit:contain}.sidebar .brand small{margin-top:2px;text-align:center}
 .topbar{background:rgba(255,255,255,.62);border-bottom-color:rgba(255,255,255,.72);box-shadow:0 6px 24px rgba(35,22,58,.08);backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%)}
 .card,.section-card,.form-card{background:linear-gradient(145deg,rgba(255,255,255,.78),rgba(255,255,255,.48));border:1px solid var(--glass-border);box-shadow:var(--glass-shadow),var(--glass-highlight);backdrop-filter:blur(18px) saturate(155%);-webkit-backdrop-filter:blur(18px) saturate(155%);transition:transform .2s ease,box-shadow .2s ease}
 .card:hover,.section-card:hover,.form-card:hover{transform:translateY(-3px);box-shadow:0 20px 44px rgba(35,22,58,.17),0 5px 14px rgba(35,22,58,.07),var(--glass-highlight)}
@@ -40,7 +40,7 @@ tbody tr:hover td{background:rgba(255,255,255,.5)}
 <body>
 <div class="layout">
 <aside class="sidebar">
-<div class="brand"><div class="brand-logos"><img class="brand-logo--starlight" src="{% static 'dashboard/starlight-logo.png' %}" alt="Starlight"><img class="brand-logo--bistro" src="{% static 'dashboard/bistro-logo.svg' %}" alt="Bistro"></div><small>{{ request.user.get_role_display }}</small></div>
+<div class="brand"><div class="brand-logos"><img class="brand-logo--starlight" src="{% static 'dashboard/starlight-logo.png' %}" alt="Starlight" draggable="false"><img class="brand-logo--spice" src="{% static 'dashboard/spice-logo.png' %}" alt="With a little bit of spice" draggable="false"></div><small>{{ request.user.get_role_display }}</small></div>
 <nav class="nav">
 <div class="group">Overview</div>
 <a href="{% url 'dashboard' %}" class="{% if page_title == 'Dashboard' %}active{% endif %}">Dashboard</a>
