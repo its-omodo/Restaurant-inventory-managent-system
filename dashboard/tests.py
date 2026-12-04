@@ -6,6 +6,7 @@ from unittest.mock import patch
 from django import forms
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.http import HttpResponse
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -78,18 +79,14 @@ class BranchChoiceFormTests(TestCase):
             "active": "on",
         }
 
-    def test_branch_fields_list_every_branch(self):
+    def test_branch_fields_only_list_accessible_branches(self):
         forms = (
             EmployeeForm(sections=self.allowed_sections),
             PurchaseRequestForm(sections=self.allowed_sections),
             SaleTransactionForm(sections=self.allowed_sections),
             SalesBudgetForm(branches=self.allowed_branches),
         )
-        expected_branch_ids = {
-            self.branch.pk,
-            self.other_branch.pk,
-            self.inactive_branch.pk,
-        }
+        expected_branch_ids = {self.branch.pk}
 
         for form in forms:
             with self.subTest(form=form.__class__.__name__):
@@ -665,6 +662,94 @@ class BranchChoiceFormTests(TestCase):
             "Superseded",
         )
 
+    def test_opening_stock_reports_and_downloads_only_include_assigned_branches(self):
+        category = Category.objects.create(name="Branch Count Food")
+        local_product = Product.objects.create(
+            name="Local Flour",
+            sku="LOCAL-FLOUR",
+            category=category,
+            section=self.section,
+            unit=Product.Unit.KG,
+        )
+        other_product = Product.objects.create(
+            name="Other Flour",
+            sku="OTHER-FLOUR",
+            category=category,
+            section=self.other_section,
+            unit=Product.Unit.KG,
+        )
+        user = get_user_model().objects.create_user(
+            username="branch-count-rgm",
+            password="test-password",
+            role=Role.RGM,
+        )
+        user.branches.add(self.branch)
+        opening_stock = OpeningStockCount.objects.create(
+            submitted_by=user,
+            effective_at=timezone.now(),
+        )
+        OpeningStockCountLine.objects.create(
+            opening_stock_count=opening_stock,
+            product=local_product,
+            expected_quantity=Decimal("10"),
+            actual_quantity=Decimal("9"),
+            variance=Decimal("-1"),
+        )
+        OpeningStockCountLine.objects.create(
+            opening_stock_count=opening_stock,
+            product=other_product,
+            expected_quantity=Decimal("20"),
+            actual_quantity=Decimal("18"),
+            variance=Decimal("-2"),
+            superseded=True,
+        )
+        other_only_count = OpeningStockCount.objects.create(
+            submitted_by=user,
+            effective_at=timezone.now(),
+        )
+        OpeningStockCountLine.objects.create(
+            opening_stock_count=other_only_count,
+            product=other_product,
+            expected_quantity=Decimal("20"),
+            actual_quantity=Decimal("18"),
+            variance=Decimal("-2"),
+        )
+        self.client.force_login(user)
+
+        response = self.client.get(reverse("opening_stock_reports"))
+
+        self.assertEqual(
+            [row.pk for row in response.context["opening_stocks"]],
+            [opening_stock.pk],
+        )
+        visible_count = response.context["opening_stocks"][0]
+        self.assertEqual(visible_count.active_lines, 1)
+        self.assertEqual(visible_count.superseded_lines, 0)
+        excel_response = self.client.get(
+            reverse("opening_stock_excel", args=[opening_stock.pk])
+        )
+        workbook = load_workbook(
+            BytesIO(excel_response.content),
+            read_only=True,
+            data_only=True,
+        )
+        export_rows = list(workbook.active.values)
+        workbook.close()
+        self.assertIn("LOCAL-FLOUR", str(export_rows))
+        self.assertNotIn("OTHER-FLOUR", str(export_rows))
+        self.assertEqual(
+            self.client.get(
+                reverse("opening_stock_pdf", args=[other_only_count.pk])
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("opening_stock_excel", args=[other_only_count.pk])
+            ).status_code,
+            404,
+        )
+
     def test_stock_at_hand_and_physical_count_sheet_downloads(self):
         category = Category.objects.create(name="Exported Food")
         Product.objects.create(
@@ -674,6 +759,13 @@ class BranchChoiceFormTests(TestCase):
             section=self.section,
             unit=Product.Unit.KG,
         )
+        Product.objects.create(
+            name="Other Rice",
+            sku="OTHER-RICE",
+            category=category,
+            section=self.other_section,
+            unit=Product.Unit.KG,
+        )
         user = get_user_model().objects.create_user(
             username="export-rgm",
             password="test-password",
@@ -681,6 +773,13 @@ class BranchChoiceFormTests(TestCase):
         )
         user.branches.add(self.branch)
         self.client.force_login(user)
+
+        self.assertEqual(
+            self.client.get(
+                reverse("section_detail", args=[self.other_section.pk])
+            ).status_code,
+            404,
+        )
 
         excel_response = self.client.get(reverse("stock_at_hand_excel"))
         self.assertEqual(
@@ -693,7 +792,9 @@ class BranchChoiceFormTests(TestCase):
             data_only=True,
         )
         self.assertEqual(workbook.active["A1"].value, "Stock at Hand")
-        self.assertIn("EXPORT-RICE", str(list(workbook.active.values)))
+        workbook_rows = list(workbook.active.values)
+        self.assertIn("EXPORT-RICE", str(workbook_rows))
+        self.assertNotIn("OTHER-RICE", str(workbook_rows))
         workbook.close()
 
         pdf_response = self.client.get(reverse("stock_at_hand_pdf"))
@@ -709,6 +810,15 @@ class BranchChoiceFormTests(TestCase):
             count_sheet_response["Content-Disposition"],
             'attachment; filename="physical_count_sheet.pdf"',
         )
+        with patch(
+            "dashboard.views.pdf_download",
+            return_value=HttpResponse(status=200),
+        ) as pdf_download:
+            self.client.get(reverse("physical_count_sheet_pdf"))
+        count_sheet_rows = pdf_download.call_args.kwargs["rows"]
+        self.assertEqual(len(count_sheet_rows), 1)
+        self.assertIn("EXPORT-RICE", count_sheet_rows[0][0])
+        self.assertNotIn("OTHER-RICE", str(count_sheet_rows))
 
     def test_dashboard_sales_use_business_day_windows(self):
         user = get_user_model().objects.create_user(

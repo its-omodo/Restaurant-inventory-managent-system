@@ -18,7 +18,7 @@ from inventory.models import (
 )
 from inventory.services import adjust_stock, issue_stock, receive_stock, stock_balance, transfer_stock
 from staff.models import Attendance, Employee, Shift
-from purchasing.models import Supplier, PurchaseRequest, PurchaseRequestItem
+from purchasing.models import PurchaseRequest, PurchaseRequestItem
 from audit.models import AuditLog
 from audit.services import log_action
 from sales.models import SaleTransaction, SalesBudget
@@ -78,8 +78,15 @@ def duration_in_hours(start, end):
 def current_shift_roster(sections, now):
     today = now.date()
     yesterday = today - timedelta(days=1)
+    branches = Branch.objects.filter(sections__in=sections).distinct()
+    employees = Employee.objects.filter(
+        Q(section__in=sections) | Q(additional_section__in=sections),
+        branch__in=branches,
+        active=True,
+    )
     shifts = Shift.objects.filter(
         section__in=sections,
+        employee__in=employees,
         employee__active=True,
         date__in=(yesterday, today),
     ).select_related(
@@ -103,14 +110,11 @@ def current_shift_roster(sections, now):
     attendance_by_employee_date = {}
     attendance_records = Attendance.objects.filter(
         Q(employee_id__in=employee_ids, date__in=shift_dates)
-        | Q(
-            employee__in=Employee.objects.filter(
-                Q(section__in=sections) | Q(additional_section__in=sections),
-                active=True,
-            ),
-            date__in=(today, yesterday),
-        ),
+        | Q(employee__in=employees, date__in=(today, yesterday)),
         clock_in__isnull=False,
+    ).filter(
+        Q(branch__in=branches)
+        | Q(branch__isnull=True, employee__branch__in=branches)
     ).select_related("employee", "employee__branch", "employee__section", "branch").order_by("clock_in")
     for attendance in attendance_records:
         key = (attendance.employee_id, attendance.date)
@@ -236,6 +240,17 @@ def scoped_sections(user):
         return Section.objects.filter(branch__in=user.branches.all()).select_related("branch")
     return user.sections.all().select_related("branch")
 
+
+def scoped_branches(user):
+    if user.has_global_access():
+        return Branch.objects.all()
+    if user.role in {Role.RGM, Role.SS}:
+        return user.branches.all()
+    return Branch.objects.filter(
+        sections__in=scoped_sections(user),
+    ).distinct()
+
+
 def can_manage_staff(user):
     return user.has_global_access() or user.role == Role.RGM
 
@@ -248,10 +263,7 @@ def render_form(request, form, title, description=""):
 @login_required
 def dashboard(request):
     sections = scoped_sections(request.user)
-    if request.user.role in {Role.RGM, Role.SS}:
-        branches = request.user.branches.all().order_by("name")
-    else:
-        branches = Branch.objects.filter(sections__in=sections).distinct()
+    branches = scoped_branches(request.user).order_by("name")
     products = Product.objects.filter(section__in=sections, active=True).select_related("section", "section__branch")
 
     # Business days run from 08:00 until 04:00 the following day in local time.
@@ -260,7 +272,10 @@ def dashboard(request):
     current_business_day = business_day_date(now)
     month_start = current_business_day.replace(day=1)
 
-    accessible_sales = SaleTransaction.objects.filter(section__in=sections)
+    accessible_sales = SaleTransaction.objects.filter(
+        section__in=sections,
+        branch__in=branches,
+    )
     business_day_start, business_day_end = business_day_window(current_business_day)
     today_sales_qs = accessible_sales.filter(
         transaction_time__gte=business_day_start,
@@ -330,11 +345,17 @@ def dashboard(request):
         "branches": branches, "sections": sections, "products_count": products.count(),
         "employees_count": Employee.objects.filter(
             Q(section__in=sections) | Q(additional_section__in=sections),
+            branch__in=branches,
             active=True,
         ).distinct().count(),
-        "transactions_count": StockTransaction.objects.filter(section__in=sections).count(),
-        "suppliers_count": Supplier.objects.filter(active=True).count(),
-        "purchase_requests_count": PurchaseRequest.objects.filter(section__in=sections).count(),
+        "transactions_count": StockTransaction.objects.filter(
+            section__in=sections,
+            branch__in=branches,
+        ).count(),
+        "purchase_requests_count": PurchaseRequest.objects.filter(
+            section__in=sections,
+            branch__in=branches,
+        ).count(),
         "low_stock_count": stock_counts["critical"], "current_sales": current_sales,
         "current_transactions": current_transactions, "current_transaction_count": current_transaction_count, "mtd_sales": mtd_sales,
         "budget_total": budget_total, "stock_gauges": stock_gauges, "stock_total": sum(stock_counts.values()),
@@ -367,11 +388,7 @@ def set_sales_budget(request):
     if not (request.user.has_global_access() or request.user.role == Role.RGM):
         messages.error(request, "You do not have permission to set sales budgets.")
         return redirect("dashboard")
-    allowed_branches = (
-        Branch.objects.all()
-        if request.user.has_global_access()
-        else request.user.branches.all()
-    )
+    allowed_branches = scoped_branches(request.user)
     form = SalesBudgetForm(request.POST or None, branches=allowed_branches)
     if request.method == "POST" and form.is_valid():
         budget, _ = SalesBudget.objects.update_or_create(
@@ -528,11 +545,17 @@ def opening_stock_reports(request):
     ).select_related("submitted_by").annotate(
         superseded_lines=Count(
             "lines",
-            filter=Q(lines__superseded=True),
+            filter=Q(
+                lines__superseded=True,
+                lines__product__section__in=sections,
+            ),
         ),
         active_lines=Count(
             "lines",
-            filter=Q(lines__superseded=False),
+            filter=Q(
+                lines__superseded=False,
+                lines__product__section__in=sections,
+            ),
         ),
     ).distinct()
     return render(request, "dashboard/opening_stock_reports.html", {
@@ -710,8 +733,10 @@ def transfer(request):
 @login_required
 def staff(request):
     sections = scoped_sections(request.user)
+    branches = scoped_branches(request.user)
     employees = Employee.objects.filter(
         Q(section__in=sections) | Q(additional_section__in=sections),
+        branch__in=branches,
         active=True,
     ).select_related("branch", "section", "additional_section").distinct()
     return render(request, "dashboard/staff.html", {"page_title":"Staff", "employees":employees, "sections":sections, "can_manage_staff":can_manage_staff(request.user)})
@@ -720,14 +745,12 @@ def staff(request):
 @login_required
 def staff_clock(request):
     sections = scoped_sections(request.user)
+    branches = scoped_branches(request.user).filter(active=True).order_by("name")
     employees = Employee.objects.filter(
         Q(section__in=sections) | Q(additional_section__in=sections),
+        branch__in=branches,
         active=True,
     )
-    branches = Branch.objects.filter(
-        sections__in=sections,
-        active=True,
-    ).distinct().order_by("name")
     auto_branch = branches.first() if branches.count() == 1 else None
     form = StaffClockInForm(
         request.POST if request.method == "POST" and request.POST.get("action") == "clock_in" else None,
@@ -788,6 +811,9 @@ def staff_clock(request):
                     employee__in=employees,
                     clock_in__isnull=False,
                     clock_out__isnull=True,
+                ).filter(
+                    Q(branch__in=branches)
+                    | Q(branch__isnull=True, employee__branch__in=branches)
                 ).select_related("employee"),
                 pk=request.POST.get("attendance_id"),
             )
@@ -827,6 +853,9 @@ def staff_clock(request):
         employee__in=employees,
         clock_in__isnull=False,
         clock_out__isnull=True,
+    ).filter(
+        Q(branch__in=branches)
+        | Q(branch__isnull=True, employee__branch__in=branches)
     ).select_related("employee", "employee__branch", "branch").order_by(
         "clock_in",
         "employee__last_name",
@@ -861,7 +890,10 @@ def create_employee(request):
 @login_required
 def purchasing(request):
     sections = scoped_sections(request.user)
-    requests = PurchaseRequest.objects.filter(section__in=sections).select_related("branch", "section", "requested_by").prefetch_related("items__product").order_by("-created_at")
+    requests = PurchaseRequest.objects.filter(
+        section__in=sections,
+        branch__in=scoped_branches(request.user),
+    ).select_related("branch", "section", "requested_by").prefetch_related("items__product").order_by("-created_at")
     return render(request, "dashboard/purchasing.html", {"page_title":"Purchasing", "requests":requests, "can_approve":can_approve_purchase(request.user)})
 
 @login_required
@@ -881,7 +913,13 @@ def create_purchase_request(request):
 @transaction.atomic
 def approve_purchase(request, request_id):
     sections = scoped_sections(request.user)
-    purchase = get_object_or_404(PurchaseRequest.objects.select_related("section"), pk=request_id, section__in=sections)
+    purchase = get_object_or_404(
+        PurchaseRequest.objects.select_related("section").filter(
+            branch__in=scoped_branches(request.user),
+        ),
+        pk=request_id,
+        section__in=sections,
+    )
     if not can_approve_purchase(request.user):
         messages.error(request, "You do not have permission to approve purchase requests.")
         return redirect("purchasing")
@@ -905,9 +943,13 @@ def reports(request):
         "products_count":Product.objects.filter(section__in=sections, active=True).count(),
         "employees_count":Employee.objects.filter(
             Q(section__in=sections) | Q(additional_section__in=sections),
+            branch__in=scoped_branches(request.user),
             active=True,
         ).distinct().count(),
-        "transactions_count":StockTransaction.objects.filter(section__in=sections).count(),
+        "transactions_count":StockTransaction.objects.filter(
+            section__in=sections,
+            branch__in=scoped_branches(request.user),
+        ).count(),
         "can_view_audit":request.user.has_admin_access(),
         "audit_count":AuditLog.objects.filter(entity__in=["StockTransaction","StockTransfer","Employee","PurchaseRequest"]).count()
         if request.user.has_admin_access() else 0})
@@ -932,8 +974,10 @@ def staff_hours_report(request):
     ).quantize(Decimal("0.01"))
 
     sections = scoped_sections(request.user)
+    branches = scoped_branches(request.user)
     employees = Employee.objects.filter(
         Q(section__in=sections) | Q(additional_section__in=sections),
+        branch__in=branches,
     ).select_related("branch").distinct().order_by(
         "branch__name",
         "last_name",
@@ -972,6 +1016,9 @@ def staff_hours_report(request):
         date__gte=month_start,
         date__lt=month_end,
         clock_in__isnull=False,
+    ).filter(
+        Q(branch__in=branches)
+        | Q(branch__isnull=True, employee__branch__in=branches)
     ).order_by("date", "clock_in")
     for attendance in attendance_records:
         employee_totals = totals[attendance.employee_id]

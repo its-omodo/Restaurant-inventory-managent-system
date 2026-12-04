@@ -106,6 +106,9 @@ class TransferForm(StyledFormMixin, forms.Form):
 def _configure_branch_section_fields(form, sections, section_field_name="section"):
     section_field = form.fields[section_field_name]
     available_sections = sections if sections is not None else Section.objects.none()
+    form.fields["branch"].queryset = Branch.objects.filter(
+        sections__in=available_sections,
+    ).distinct().order_by("name")
     branch_value = (
         form.data.get(form.add_prefix("branch"), "")
         if form.is_bound
@@ -175,7 +178,9 @@ class EmployeeForm(StyledFormMixin, forms.ModelForm):
         if self.instance.pk:
             self.fields["id_number"].required = False
         self.sections = sections if sections is not None else Section.objects.none()
-        self.fields["branch"].queryset = Branch.objects.order_by("name")
+        self.fields["branch"].queryset = Branch.objects.filter(
+            sections__in=self.sections,
+        ).distinct().order_by("name")
 
         sections_by_branch = {}
         for section in self.sections.select_related("branch").order_by("branch_id", "name"):
@@ -407,7 +412,7 @@ class SalesBudgetForm(StyledFormMixin, forms.Form):
     def __init__(self, *args, branches=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.allowed_branches = branches if branches is not None else Branch.objects.none()
-        self.fields["branch"].queryset = Branch.objects.order_by("name")
+        self.fields["branch"].queryset = self.allowed_branches.order_by("name")
 
     def clean_branch(self):
         branch = self.cleaned_data["branch"]
